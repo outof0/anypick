@@ -828,6 +828,10 @@ func (p *gemini) ResolveUpstream(snapshotDir string) (*proxy.Upstream, error) {
 	return geminiUpstream(snapshotDir)
 }
 
+func (p *gemini) ResolveSavedUpstream(snapshotDir string, update SnapshotUpdate) (*proxy.Upstream, error) {
+	return geminiUpstreamWithUpdate(snapshotDir, update)
+}
+
 // GatewayUpstreamWithKey resolves the upstream for a Gemini gateway from a
 // profile API key held in memory.
 //

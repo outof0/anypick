@@ -127,6 +127,26 @@ func (s *AccountStore) get(ctx context.Context, providerID, name string) (*Accou
 	if err != nil || account == nil {
 		return account, err
 	}
+	// A token exchange may have succeeded before its SQLite commit failed.
+	// Recover that grant before materializing credentials for restore/export.
+	digest, err := s.SnapshotDigest(ctx, providerID, account.Meta.Name)
+	if err != nil {
+		return nil, err
+	}
+	pending := filepath.Join(account.AccountDir, "pending-refresh", digest)
+	if digest != "" {
+		if _, err := os.Stat(pending); err == nil {
+			if err := s.UpdateSnapshot(ctx, providerID, account.Meta.Name, func(context.Context, string) error { return nil }); err != nil {
+				return nil, err
+			}
+			account, err = s.CachedAccount(ctx, providerID, account.Meta.Name)
+			if err != nil || account == nil {
+				return account, err
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
 	if err := MaterializeSnapshot(s.Root, s.DB.DB, providerID, account.Meta.Name); err != nil {
 		return nil, err
 	}

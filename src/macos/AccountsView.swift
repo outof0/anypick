@@ -32,7 +32,7 @@ struct AccountsView: View {
 
   private var savedAccounts: [DesignAccount] {
     let filtered =
-      switch filter {
+      switch activeProviderFilter {
       case .all:
         model.accounts.filter { $0.kind == .saved }
       case .provider(let provider):
@@ -43,13 +43,20 @@ struct AccountsView: View {
 
   private var gateways: [DesignAccount] {
     let filtered =
-      switch filter {
+      switch activeProviderFilter {
       case .all:
         model.accounts.filter { $0.kind == .gateway }
       case .provider(let provider):
         model.accounts.filter { $0.kind == .gateway && $0.provider == provider }
       }
     return searched(filtered).sorted(by: nativeAccountOrder)
+  }
+
+  private var activeProviderFilter: AccountProviderFilter {
+    if case .provider(let provider) = filter, !model.accounts.contains(where: { $0.provider == provider }) {
+      return .all
+    }
+    return filter
   }
 
   var body: some View {
@@ -75,6 +82,7 @@ struct AccountsView: View {
         inventory
       }
     }
+    .onChange(of: providers) { filter = activeProviderFilter }
     .background {
       Group {
         Button("") { activeSheet = .addAccount }
@@ -192,7 +200,7 @@ struct AccountsView: View {
 
   private var inventory: some View {
     DesignGroupedPane(contentIdentifier: "accounts.list", actions: { paneActions }) {
-      if !savedAccounts.isEmpty || (filter == .all && gateways.isEmpty) {
+      if !savedAccounts.isEmpty || (activeProviderFilter == .all && gateways.isEmpty) {
         Section {
           if savedAccounts.isEmpty {
             // A group with no rows states it in one grey line: the pane-level
@@ -219,7 +227,7 @@ struct AccountsView: View {
         }
       }
 
-      if !gateways.isEmpty || (filter == .all && !model.gatewayProviderOptions.isEmpty) {
+      if !gateways.isEmpty || (activeProviderFilter == .all && !model.gatewayProviderOptions.isEmpty) {
         Section {
           if gateways.isEmpty {
             // Same one-grey-line treatment as the Accounts group above:
@@ -243,11 +251,6 @@ struct AccountsView: View {
             : model.localized("desktop.accounts.gateways_count")
               .replacingOccurrences(of: "{count}", with: String(gateways.count)))
         }
-      }
-    }
-    .onChange(of: providers) { _, names in
-      if case .provider(let provider) = filter, !names.contains(provider) {
-        filter = .all
       }
     }
   }
@@ -524,7 +527,10 @@ struct AccountRowTrailing: View {
 extension AccountsView {
 
   private var providerPicker: some View {
-    Picker(model.localized("desktop.accounts.provider"), selection: $filter) {
+    Picker(
+      model.localized("desktop.accounts.provider"),
+      selection: Binding(get: { activeProviderFilter }, set: { filter = $0 })
+    ) {
       Text(model.localized("desktop.accounts.all_providers")).tag(AccountProviderFilter.all)
       Divider()
       ForEach(providers, id: \.self) { provider in
@@ -555,7 +561,7 @@ extension AccountsView {
 
   private var hasActiveFilter: Bool {
     !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || filter != .all
+      || activeProviderFilter != .all
   }
 
   private func clearFilters() {
@@ -576,7 +582,7 @@ extension AccountsView {
       return model.localized("desktop.accounts.no_accounts_match")
         .replacingOccurrences(of: "{query}", with: searchQuery)
     }
-    if case .provider(let provider) = filter {
+    if case .provider(let provider) = activeProviderFilter {
       return model.localized("desktop.accounts.no_provider_accounts")
         .replacingOccurrences(of: "{provider}", with: provider)
     }

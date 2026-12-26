@@ -1345,9 +1345,12 @@ func (s *Server) buildUsage(ctx context.Context, liveAccounts map[string]liveAcc
 			continue
 		}
 		usage, uerr := s.readLiveQuota(ctx, pv, lup, state)
-		if uerr != nil || usage == nil || len(usage.Windows) == 0 {
+		if usage == nil || len(usage.Windows) == 0 || (uerr != nil && !errors.Is(uerr, provider.ErrQuotaRateLimited)) {
 			rows = append(rows, row)
 			continue
+		}
+		if errors.Is(uerr, provider.ErrQuotaRateLimited) {
+			row.LastReadingAtMs = usage.FetchedAtMs
 		}
 		for _, w := range usage.Windows {
 			label := strings.TrimSpace(w.Label)
@@ -1602,8 +1605,9 @@ func snapActionsOrder(snap *Snapshot) []string {
 
 // UsageSnapshotRow is one live-usage readout row.
 type UsageSnapshotRow struct {
-	ProviderID string                   `json:"providerId,omitempty"`
-	Client     string                   `json:"client"`
-	Account    string                   `json:"account"`
-	Windows    []map[string]interface{} `json:"windows"`
+	LastReadingAtMs int64                    `json:"lastReadingAtMs,omitempty"`
+	ProviderID      string                   `json:"providerId,omitempty"`
+	Client          string                   `json:"client"`
+	Account         string                   `json:"account"`
+	Windows         []map[string]interface{} `json:"windows"`
 }

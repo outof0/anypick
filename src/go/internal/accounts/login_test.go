@@ -2,7 +2,9 @@ package accounts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -651,4 +653,71 @@ func TestLoginFailureRestoresPreservedEnv(t *testing.T) {
 	if rerr != nil || string(got) != body {
 		t.Fatalf("env after failed login = %q (%v), want preserved", got, rerr)
 	}
+}
+
+func TestClaudeRefreshLoginUpdatesOnlyVerifiedTarget(t *testing.T) {
+	svc, st, authPath := newLoginService(t)
+	authPath = filepath.Join(filepath.Dir(authPath), "claude.json")
+	t.Setenv("ANYPICK_CLAUDE_NO_KEYCHAIN", "1")
+	t.Setenv("ANYPICK_CLAUDE_CREDENTIALS_PATH", authPath)
+	t.Setenv("CLAUDE_BINARY", testexec.Build(t))
+	if err := os.MkdirAll(filepath.Dir(authPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	credential := func(access, refresh string) string {
+		return fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"refreshToken":%q,"subscriptionType":"team"}}`, access, refresh)
+	}
+	work, saved, refreshed := credential("work", "work-refresh"), credential("old", "sendbyte-refresh"), credential("new", "sendbyte-refresh")
+	for _, account := range []struct{ name, body string }{{"sendbyte", saved}, {"work", work}} {
+		if err := os.WriteFile(authPath, []byte(account.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Save(ctx, "claude", account.name, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetActiveContext(ctx, "claude", "work"); err != nil {
+		t.Fatal(err)
+	}
+	opts := LoginOptions{Name: "sendbyte", RefreshExisting: true}
+	for _, attempt := range []struct{ body, code, want string }{
+		{work, "ACCOUNT_LOGIN_MISMATCH", saved},
+		{refreshed, "", refreshed},
+	} {
+		testexec.SetWrite(t, authPath, attempt.body)
+		_, err := svc.Login(ctx, "claude", opts)
+		if (attempt.code == "" && err != nil) || (attempt.code != "" && wantCode(t, err) != attempt.code) {
+			t.Fatalf("refresh error = %v, want %q", err, attempt.code)
+		}
+		live, err := os.ReadFile(authPath)
+		if err != nil || strings.TrimSpace(string(live)) != work {
+			t.Fatal("refresh changed the active Claude credential")
+		}
+		active, err := st.GetActive(ctx, "claude")
+		if err != nil || active != "work" {
+			t.Fatalf("active = %q, %v", active, err)
+		}
+		target, err := st.Get(ctx, "claude", "sendbyte")
+		if err != nil || target == nil {
+			t.Fatalf("load sendbyte: %v", err)
+		}
+		raw, err := os.ReadFile(filepath.Join(target.SnapshotDir, "credentials.json"))
+		var snapshot struct{ Credential string }
+		if err != nil || json.Unmarshal(raw, &snapshot) != nil || snapshot.Credential != attempt.want {
+			t.Fatal("refresh saved the wrong Claude credential")
+		}
+	}
+	if err := os.WriteFile(authPath, []byte(refreshed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	newLive := credential("later", "sendbyte-refresh")
+	testexec.SetWrite(t, authPath, newLive)
+	if _, err := svc.Login(ctx, "claude", opts); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := os.ReadFile(authPath); err != nil || strings.TrimSpace(string(live)) != newLive {
+		t.Fatal("refresh reverted the selected account's updated live credential")
+	}
+
 }

@@ -558,6 +558,81 @@ func (p *kiro) SnapshotFilesMatchLive(file SnapshotFileReader) (bool, bool, erro
 	return true, true, nil
 }
 
+func (p *kiro) SameSavedLogin(savedDir, stagedDir string) (bool, error) {
+	savedFiles, err := snapshotTokenFileNames(savedDir)
+	if err != nil {
+		return false, err
+	}
+	stagedFiles, err := snapshotTokenFileNames(stagedDir)
+	if err != nil {
+		return false, err
+	}
+	if len(savedFiles) != len(stagedFiles) {
+		return false, nil
+	}
+	for i, filename := range savedFiles {
+		if filename != stagedFiles[i] {
+			return false, nil
+		}
+		match, err := sameSnapshotAuth(savedDir, stagedDir, filename, kiroSameToken)
+		if err != nil || !match {
+			return false, err
+		}
+	}
+	savedSecrets, err := readKiroSnapshotSecrets(savedDir)
+	if err != nil {
+		return false, err
+	}
+	stagedSecrets, err := readKiroSnapshotSecrets(stagedDir)
+	if err != nil {
+		return false, err
+	}
+	if len(savedSecrets) != len(stagedSecrets) || (len(savedFiles) == 0 && len(savedSecrets) == 0) {
+		return false, nil
+	}
+	for key, saved := range savedSecrets {
+		staged := stagedSecrets[key]
+		if sameNonempty(saved, staged) {
+			continue
+		}
+		var a, b map[string]json.RawMessage
+		if json.Unmarshal([]byte(saved), &a) != nil || json.Unmarshal([]byte(staged), &b) != nil || !kiroSameToken(a, b) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func readKiroSnapshotSecrets(dir string) (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, kiroSecretsFile))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var secrets map[string]string
+	err = json.Unmarshal(data, &secrets)
+	return secrets, err
+}
+
+func kiroSameToken(a, b map[string]json.RawMessage) bool {
+	token := func(m map[string]json.RawMessage, camel, snake string) string {
+		return firstNonEmpty(stringField(m, camel), stringField(m, snake))
+	}
+	aARN, bARN := token(a, "profileArn", "profile_arn"), token(b, "profileArn", "profile_arn")
+	aProvider, bProvider := stringField(a, "provider"), stringField(b, "provider")
+	if (aARN != "" && bARN != "" && aARN != bARN) ||
+		(aProvider != "" && bProvider != "" && aProvider != bProvider) {
+		return false
+	}
+	aAccess, aRefresh := token(a, "accessToken", "access_token"), token(a, "refreshToken", "refresh_token")
+	bAccess := token(b, "accessToken", "access_token")
+	return sameNonempty(aAccess, bAccess) ||
+		sameNonempty(aRefresh, token(b, "refreshToken", "refresh_token")) ||
+		(sameNonempty(aARN, bARN) && sameJWTPrincipal(aAccess, bAccess))
+}
+
 func sameStringMap(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false

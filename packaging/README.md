@@ -46,6 +46,10 @@ repository and do not update automatically.
    `microsoft/winget-pkgs` and follow the PR checks/review. WinGet acceptance
    is separate from the GitHub release.
 6. Verify installation and `anypick --version` from each enabled channel.
+7. After GitHub publishes the release, run Actions → Deploy docs from `main`.
+   The site generates download links from the latest published release at
+   deploy time. Confirm the download section on [anypick.dev](https://anypick.dev)
+   shows the new version.
 
 The workflow requires a version update to be merged before it runs; it never
 pushes a version commit directly to `main`. A draft can be resumed only with

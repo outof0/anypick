@@ -207,6 +207,42 @@ func (p *gemini) PreflightRestore(srcDir string) error {
 	return nil
 }
 
+func (p *gemini) PrepareSavedRestore(ctx context.Context, dir string, update SnapshotUpdate) error {
+	if _, err := os.Stat(filepath.Join(dir, antigravityCredentialFiles[0])); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return update(ctx, func(c context.Context, staged string) error {
+		path := filepath.Join(staged, antigravityCredentialFiles[0])
+		creds, err := loadGeminiOAuthCredentials(path, antigravityOAuthSource)
+		if err != nil {
+			return err
+		}
+		if creds.AccessToken != "" && creds.ExpiryDate != nil && !geminiExpired(creds, time.Now()) {
+			return nil
+		}
+		_, err = refreshGeminiOAuthContext(c, path, antigravityOAuthSource, creds)
+		if err != nil {
+			return anyerr.Wrapf(err, "refresh Antigravity account", "ANTIGRAVITY_RESTORE_FAILED")
+		}
+		return nil
+	})
+}
+
+func (p *gemini) SavedLoginIsNewer(savedDir, stagedDir string) (bool, error) {
+	for _, source := range []string{geminiCliOAuthSource, antigravityOAuthSource} {
+		saved := readGeminiSnapshotCredential(snapshotFilesAt(savedDir), source)
+		staged := readGeminiSnapshotCredential(snapshotFilesAt(stagedDir), source)
+		if saved != nil && staged != nil && saved.ExpiryDate != nil && staged.ExpiryDate != nil &&
+			saved.AccessToken != "" && *saved.ExpiryDate > *staged.ExpiryDate {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (p *gemini) restoreAntigravity(snapshotPath string) error {
 	payload, err := readAntigravityOAuthPayload(snapshotPath)
 	if err != nil || payload == nil {

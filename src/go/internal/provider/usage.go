@@ -11,9 +11,16 @@ import (
 // before the provider will return quota.
 var ErrQuotaLoginRequired = errors.New("quota requires a fresh login")
 
+// ErrQuotaRenewalRequired means quota needs a new access token and the
+// native client may be able to renew the saved login.
+var ErrQuotaRenewalRequired = errors.New("quota requires native session renewal")
+
 // ErrSavedQuotaUnavailable means this saved credential has no supported
 // quota source.
 var ErrSavedQuotaUnavailable = errors.New("no quota for this saved credential")
+
+// ErrQuotaRateLimited means the provider asked the caller to slow down.
+var ErrQuotaRateLimited = errors.New("provider rate-limited quota requests")
 
 type UsageWindow struct {
 	Label            string   `json:"label"`
@@ -30,7 +37,8 @@ type UsageWindow struct {
 }
 
 type LiveUsage struct {
-	Windows []UsageWindow `json:"windows"`
+	FetchedAtMs int64         `json:"-"`
+	Windows     []UsageWindow `json:"windows"`
 }
 
 // LiveUsageProvider is implemented by providers that can read quota/rate-limit

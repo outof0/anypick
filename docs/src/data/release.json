@@ -1,91 +1,91 @@
 {
-  "version": "v1.1.5",
-  "url": "https://github.com/outof0/anypick/releases/tag/v1.1.5",
+  "version": "v1.2.4",
+  "url": "https://github.com/outof0/anypick/releases/tag/v1.2.4",
   "assets": [
     {
-      "name": "AnyPick-1.1.5-1.x86_64.rpm",
-      "size": 13533601,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick-1.1.5-1.x86_64.rpm"
+      "name": "AnyPick-1.2.4-1.x86_64.rpm",
+      "size": 13678826,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick-1.2.4-1.x86_64.rpm"
     },
     {
-      "name": "anypick-1.1.5-darwin-amd64.tar.gz",
-      "size": 8756760,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/anypick-1.1.5-darwin-amd64.tar.gz"
+      "name": "anypick-1.2.4-darwin-amd64.tar.gz",
+      "size": 8881832,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/anypick-1.2.4-darwin-amd64.tar.gz"
     },
     {
-      "name": "anypick-1.1.5-darwin-arm64.tar.gz",
-      "size": 8273390,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/anypick-1.1.5-darwin-arm64.tar.gz"
+      "name": "anypick-1.2.4-darwin-arm64.tar.gz",
+      "size": 8393740,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/anypick-1.2.4-darwin-arm64.tar.gz"
     },
     {
-      "name": "anypick-1.1.5-linux-amd64.tar.gz",
-      "size": 8654683,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/anypick-1.1.5-linux-amd64.tar.gz"
+      "name": "anypick-1.2.4-linux-amd64.tar.gz",
+      "size": 8775167,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/anypick-1.2.4-linux-amd64.tar.gz"
     },
     {
-      "name": "anypick-1.1.5-linux-arm64.tar.gz",
-      "size": 8000443,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/anypick-1.1.5-linux-arm64.tar.gz"
+      "name": "anypick-1.2.4-linux-arm64.tar.gz",
+      "size": 8113073,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/anypick-1.2.4-linux-arm64.tar.gz"
     },
     {
-      "name": "anypick-1.1.5-windows-amd64.zip",
-      "size": 8822095,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/anypick-1.1.5-windows-amd64.zip"
+      "name": "anypick-1.2.4-windows-amd64.zip",
+      "size": 8944752,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/anypick-1.2.4-windows-amd64.zip"
     },
     {
-      "name": "anypick-1.1.5-windows-arm64.zip",
-      "size": 8065600,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/anypick-1.1.5-windows-arm64.zip"
+      "name": "anypick-1.2.4-windows-arm64.zip",
+      "size": 8176560,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/anypick-1.2.4-windows-arm64.zip"
     },
     {
-      "name": "AnyPick-1.1.5-windows-x64.msi",
-      "size": 13254656,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick-1.1.5-windows-x64.msi"
+      "name": "AnyPick-1.2.4-windows-x64.msi",
+      "size": 13406208,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick-1.2.4-windows-x64.msi"
     },
     {
       "name": "AnyPick-macos-universal.dmg",
-      "size": 27919587,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick-macos-universal.dmg"
+      "size": 28323699,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick-macos-universal.dmg"
     },
     {
       "name": "AnyPick-macos-universal.zip",
-      "size": 23548070,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick-macos-universal.zip"
+      "size": 23909751,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick-macos-universal.zip"
     },
     {
       "name": "AnyPick-package-manager-manifests.zip",
       "size": 2023,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick-package-manager-manifests.zip"
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick-package-manager-manifests.zip"
     },
     {
       "name": "anypick-sbom.spdx.json",
       "size": 7030,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/anypick-sbom.spdx.json"
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/anypick-sbom.spdx.json"
     },
     {
-      "name": "AnyPick_1.1.5_amd64.AppImage",
-      "size": 88095224,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick_1.1.5_amd64.AppImage"
+      "name": "AnyPick_1.2.4_amd64.AppImage",
+      "size": 92203512,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick_1.2.4_amd64.AppImage"
     },
     {
-      "name": "AnyPick_1.1.5_amd64.deb",
-      "size": 13532912,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick_1.1.5_amd64.deb"
+      "name": "AnyPick_1.2.4_amd64.deb",
+      "size": 13678712,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick_1.2.4_amd64.deb"
     },
     {
-      "name": "AnyPick_1.1.5_x64-setup.exe",
-      "size": 9752901,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick_1.1.5_x64-setup.exe"
+      "name": "AnyPick_1.2.4_x64-setup.exe",
+      "size": 9870352,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick_1.2.4_x64-setup.exe"
     },
     {
-      "name": "AnyPick_1.1.5_x64_en-US.msi",
-      "size": 13254656,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/AnyPick_1.1.5_x64_en-US.msi"
+      "name": "AnyPick_1.2.4_x64_en-US.msi",
+      "size": 13406208,
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/AnyPick_1.2.4_x64_en-US.msi"
     },
     {
       "name": "SHA256SUMS.txt",
       "size": 1537,
-      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.1.5/SHA256SUMS.txt"
+      "browser_download_url": "https://github.com/outof0/anypick/releases/download/v1.2.4/SHA256SUMS.txt"
     }
   ]
 }

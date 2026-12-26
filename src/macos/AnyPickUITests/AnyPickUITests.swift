@@ -213,6 +213,28 @@ final class AnyPickUITests: XCTestCase {
     app.terminate()
   }
 
+  func testRemovingAccountFromDetailsReturnsToAccounts() {
+    let app = launch(fixture: "ready")
+    let accounts = element(app, "sidebar.accounts")
+    waitFor(accounts, "Accounts sidebar destination")
+    accounts.click()
+
+    let removedRow = element(app, "accounts.row.claude-work")
+    waitFor(removedRow, "Work account row")
+    removedRow.click()
+
+    let remove = element(app, "accounts.inspector.remove")
+    waitFor(remove, "Remove Account button in details")
+    remove.click()
+    let confirm = app.windows.buttons["Remove"].firstMatch
+    waitFor(confirm, "Remove confirmation button")
+    confirm.click()
+
+    XCTAssertTrue(remove.waitForNonExistence(timeout: timeout), "Account details are still open")
+    waitFor(element(app, "accounts.row.claude-personal"), "Personal account row after removal")
+    XCTAssertFalse(removedRow.exists, "Removed account is still listed")
+  }
+
   // Design step 2, branch with a detected live login: Save This Login.
   // Fixture login only; the real OAuth path stays a human check.
   func testTrayFirstRunSaveThisLoginLeavesFirstRun() {

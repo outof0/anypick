@@ -82,18 +82,25 @@ struct TrayAccountChip: View {
   let title: String
   let selected: Bool
   var compact = false
-  var action: () -> Void
+  var action: (() -> Void)? = nil
 
   var body: some View {
-    Button(action: action) {
-      Text(selected ? "✓ \(title)" : title)
-        .font(selected ? TrayFont.detailStrong : TrayFont.detailMedium)
-        .padding(.horizontal, compact ? 6 : 7)
-        .frame(height: compact ? 20 : 23)
-        .background(chipFill, in: RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous))
-        .foregroundStyle(chipInk)
+    if let action {
+      Button(action: action) { label }
+        .buttonStyle(.plain)
+    } else {
+      label.accessibilityAddTraits(.isSelected)
     }
-    .buttonStyle(.plain)
+  }
+
+  private var label: some View {
+    Text(selected ? "✓ \(title)" : title)
+      .font(selected ? TrayFont.detailStrong : TrayFont.detailMedium)
+      .lineLimit(1)
+      .padding(.horizontal, compact ? 6 : 7)
+      .frame(height: compact ? 20 : 23)
+      .background(chipFill, in: RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous))
+      .foregroundStyle(chipInk)
   }
 
   private var chipFill: Color {

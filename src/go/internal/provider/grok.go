@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/outof0/anypick/go/internal/anyerr"
 	"github.com/outof0/anypick/go/internal/atomicfile"
@@ -179,6 +180,43 @@ func (p *grok) Restore(srcDir string) error {
 	return atomicfile.Write(dest, data, 0o600)
 }
 
+func (p *grok) SameSavedLogin(savedDir, stagedDir string) (bool, error) {
+	return sameSnapshotAuth(savedDir, stagedDir, "auth.json", func(live, saved map[string]json.RawMessage) bool {
+		return sameAuthEntries(live, saved, func(a, b map[string]json.RawMessage) bool {
+			access := func(entry map[string]json.RawMessage) string {
+				return firstNonEmpty(stringField(entry, "key"), stringField(entry, "access_token"))
+			}
+			at, bt := access(a), access(b)
+			as, bs := jwtClaims(at), jwtClaims(bt)
+			sub, other := stringClaim(as, "sub"), stringClaim(bs, "sub")
+			if sub != "" && other != "" && sub != other {
+				return false
+			}
+			issuer := stringClaim(as, "iss")
+			return sameNonempty(at, bt) ||
+				sameNonempty(stringField(a, "refresh_token"), stringField(b, "refresh_token")) ||
+				(sameNonempty(sub, other) && issuer == grokOIDCIssuer && issuer == stringClaim(bs, "iss"))
+		})
+	})
+}
+
+func (p *grok) SavedLoginIsNewer(savedDir, stagedDir string) (bool, error) {
+	return sameSnapshotAuth(savedDir, stagedDir, "auth.json", func(live, saved map[string]json.RawMessage) bool {
+		for key, raw := range saved {
+			var disk, native map[string]json.RawMessage
+			if json.Unmarshal(raw, &disk) != nil || json.Unmarshal(live[key], &native) != nil {
+				continue
+			}
+			later, err := time.Parse(time.RFC3339, stringField(disk, "expires_at"))
+			earlier, liveErr := time.Parse(time.RFC3339, stringField(native, "expires_at"))
+			if err == nil && liveErr == nil && later.After(earlier) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func (p *grok) DescribeSnapshot(srcDir string) (SnapshotInfo, error) {
 	raw, err := os.ReadFile(filepath.Join(srcDir, "auth.json"))
 	if err != nil {
@@ -215,7 +253,27 @@ func (p *grok) GatewayInfo() GatewayInfo {
 // frozen at start; x-grok-* + user-agent headers are injected on every
 // forwarded request. The same base serves both OpenAI and native Anthropic.
 func (p *grok) ResolveUpstream(snapshotDir string) (*proxy.Upstream, error) {
-	return grokUpstream(filepath.Join(snapshotDir, "auth.json"))
+	return p.ResolveSavedUpstream(snapshotDir, nil)
+}
+
+func (p *grok) ResolveSavedUpstream(snapshotDir string, update SnapshotUpdate) (*proxy.Upstream, error) {
+	authPath := filepath.Join(snapshotDir, "auth.json")
+	if update == nil {
+		return grokUpstream(authPath)
+	}
+	auth := snapshotAuthProvider(snapshotDir, update, func(ctx context.Context, dir string) (string, error) {
+		path := filepath.Join(dir, "auth.json")
+		session, err := loadGrokSession(path)
+		if err != nil {
+			return "", err
+		}
+		if session.accessToken != "" && !isGrokExpired(session, time.Now()) {
+			return session.accessToken, nil
+		}
+		refreshed, err := redeemGrokSession(ctx, path, session)
+		return refreshed.accessToken, err
+	})
+	return grokUpstreamWithAuth(authPath, auth)
 }
 
 // GatewayUpstream resolves the upstream for a Grok gateway from the live x.ai

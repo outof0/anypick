@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf16"
 
@@ -30,10 +31,10 @@ const (
 // ("Claude Code-credentials") or ~/.claude/.credentials.json on file-backed
 // platforms.
 //
-// It has no PreflightRestore, so a running Claude Code does not stop a switch.
-// A session that is already running may go on with the login it loaded, and
-// may write its copy of ~/.claude.json back over the switch.
+// A running Claude Code session may continue using the login it loaded and
+// write its copy of ~/.claude.json back over a switch.
 type claude struct {
+	quota        claudeQuotaCache
 	home         string
 	keychainRead func(string) (string, error)
 }
@@ -50,12 +51,8 @@ func (p *claude) AccountAdapter(accountName string, _ bool) transport.Adapter {
 }
 
 func (p *claude) loginCommand() browserlogin.Command {
-	names := []string{"claude"}
-	if env := os.Getenv("CLAUDE_BINARY"); env != "" {
-		names = []string{env, "claude"}
-	}
-	return browserlogin.Command{
-		Names: names,
+	command := browserlogin.Command{
+		Names: []string{"claude"},
 		ExtraPaths: []string{
 			filepath.Join(expandHome(p.home), ".local", "bin", "claude"),
 			"/opt/homebrew/bin/claude",
@@ -63,6 +60,11 @@ func (p *claude) loginCommand() browserlogin.Command {
 		},
 		Args: []string{"auth", "login", "--claudeai"},
 	}
+	if binary := os.Getenv("CLAUDE_BINARY"); binary != "" {
+		command.Names = []string{binary}
+		command.ExtraPaths = nil
+	}
+	return command
 }
 
 func (p *claude) LoginMethods() []LoginMethod {
@@ -278,6 +280,47 @@ func (p *claude) Backup(destDir string) (SnapshotInfo, error) {
 	return SnapshotInfo{Identity: claudeCredentialIdentity(current.credential)}, nil
 }
 
+// PreflightRestore checks what the snapshot can prove locally. Claude Code
+// owns token exchange, and a refreshable snapshot can have an expired access
+// token. Recovery uses Restore directly so it can reproduce the old state.
+func (p *claude) PreflightRestore(srcDir string) error {
+	credential, err := loadClaudeSnapshotCredential(srcDir)
+	if err != nil {
+		return err
+	}
+	tokens := readClaudeLoginTokens(credential)
+	now := time.Now().UnixMilli()
+	if claudeTokenMayBeUsable(tokens.Access, tokens.AccessExpiresAt, now) ||
+		claudeTokenMayBeUsable(tokens.Refresh, tokens.RefreshExpiresAt, now) {
+		return nil
+	}
+	return anyerr.Newf(
+		"The saved Claude Code login has no usable token. Sign in to this account again before switching.",
+		"AUTH_REQUIRED",
+		anyerr.WithExitCode(anyerr.AuthRequired),
+		anyerr.WithSuggestions("Sign in to the same account in Claude Code, then update its saved login in AnyPick."),
+	)
+}
+
+func claudeTokenMayBeUsable(token string, expiresAt, now int64) bool {
+	return strings.TrimSpace(token) != "" && (expiresAt == 0 || expiresAt > now)
+}
+
+func loadClaudeSnapshotCredential(srcDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(srcDir, claudeSnapshotFile))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("snapshot is missing %s: %s", claudeSnapshotFile, srcDir)
+		}
+		return "", err
+	}
+	credential := claudeSnapshotCredential(raw)
+	if credential == "" {
+		return "", fmt.Errorf("the Claude Code credential snapshot is invalid")
+	}
+	return credential, nil
+}
+
 func (p *claude) Restore(srcDir string) error {
 	raw, err := os.ReadFile(filepath.Join(srcDir, claudeSnapshotFile))
 	if err != nil {
@@ -341,8 +384,52 @@ func (p *claude) SnapshotFilesMatchLive(file SnapshotFileReader) (bool, bool, er
 	return claudeSameLogin(current.credential, credential), true, nil
 }
 
+// SameSavedLogin compares the exact staged credentials before a refresh commits.
+func (p *claude) SameSavedLogin(savedDir, stagedDir string) (bool, error) {
+	saved, err := loadClaudeSnapshotCredential(savedDir)
+	if err != nil {
+		return false, err
+	}
+	staged, err := loadClaudeSnapshotCredential(stagedDir)
+	if err != nil {
+		return false, err
+	}
+	return claudeSameLogin(staged, saved), nil
+}
+
+func (p *claude) SavedLoginIsNewer(savedDir, stagedDir string) (bool, error) {
+	saved, err := loadClaudeSnapshotCredential(savedDir)
+	if err != nil {
+		return false, err
+	}
+	staged, err := loadClaudeSnapshotCredential(stagedDir)
+	if err != nil {
+		return false, err
+	}
+	current, live := readClaudeLoginTokens(saved), readClaudeLoginTokens(staged)
+	// A background Claude Code process can still hold the previous grant
+	// after the saved login has been renewed.
+	return current.Access != "" && current.Access != live.Access && live.AccessExpiresAt > 0 &&
+		current.AccessExpiresAt > live.AccessExpiresAt, nil
+}
+
 func claudeSameLogin(live, saved string) bool {
 	liveTokens, savedTokens := readClaudeLoginTokens(live), readClaudeLoginTokens(saved)
+	// Claude can leave the account metadata in Keychain after clearing its
+	// tokens. Saving that state would erase the previous login snapshot.
+	if liveTokens.Access == "" && liveTokens.Refresh == "" {
+		return false
+	}
+	if liveTokens.OrganizationID != "" && savedTokens.OrganizationID != "" &&
+		liveTokens.OrganizationID != savedTokens.OrganizationID {
+		return false
+	}
+	// Both tokens can rotate together, and newer Keychain entries may have
+	// an account UUID without an email. Older snapshots still use the
+	// shared token or email when no pair of UUIDs is available.
+	if liveTokens.AccountID != "" && savedTokens.AccountID != "" {
+		return liveTokens.AccountID == savedTokens.AccountID
+	}
 	if liveTokens.Access != "" && liveTokens.Access == savedTokens.Access {
 		return true
 	}
@@ -354,24 +441,39 @@ func claudeSameLogin(live, saved string) bool {
 }
 
 type claudeLoginTokens struct {
-	Access  string
-	Refresh string
+	Access           string
+	Refresh          string
+	AccountID        string
+	OrganizationID   string
+	AccessExpiresAt  int64
+	RefreshExpiresAt int64
 }
 
 func readClaudeLoginTokens(raw string) claudeLoginTokens {
 	var auth struct {
 		OAuth struct {
-			AccessToken        string `json:"accessToken"`
-			RefreshToken       string `json:"refreshToken"`
-			LegacyRefreshToken string `json:"refresh_token"`
+			AccessToken        string          `json:"accessToken"`
+			RefreshToken       string          `json:"refreshToken"`
+			LegacyRefreshToken string          `json:"refresh_token"`
+			AccountID          string          `json:"accountUuid"`
+			OrganizationID     string          `json:"organizationUuid"`
+			AccessExpiresAt    json.RawMessage `json:"expiresAt"`
+			RefreshExpiresAt   json.RawMessage `json:"refreshTokenExpiresAt"`
 		} `json:"claudeAiOauth"`
 	}
 	if json.Unmarshal([]byte(raw), &auth) != nil {
 		return claudeLoginTokens{}
 	}
-	return claudeLoginTokens{
-		Access: auth.OAuth.AccessToken, Refresh: firstNonEmpty(auth.OAuth.RefreshToken, auth.OAuth.LegacyRefreshToken),
+	tokens := claudeLoginTokens{
+		Access:         auth.OAuth.AccessToken,
+		Refresh:        firstNonEmpty(auth.OAuth.RefreshToken, auth.OAuth.LegacyRefreshToken),
+		AccountID:      auth.OAuth.AccountID,
+		OrganizationID: auth.OAuth.OrganizationID,
 	}
+	// A legacy credential without a usable deadline cannot establish expiry.
+	_ = json.Unmarshal(auth.OAuth.AccessExpiresAt, &tokens.AccessExpiresAt)
+	_ = json.Unmarshal(auth.OAuth.RefreshExpiresAt, &tokens.RefreshExpiresAt)
+	return tokens
 }
 
 func claudeSnapshotCredential(raw []byte) string {

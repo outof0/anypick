@@ -154,6 +154,10 @@ func geminiOAuthCredsPath(snapshotDir, source string) string {
 			return env
 		}
 	}
+	return geminiSavedOAuthCredsPath(snapshotDir, source)
+}
+
+func geminiSavedOAuthCredsPath(snapshotDir, source string) string {
 	names := geminiCredentialFilesFor(source)
 	var existing string
 	for _, name := range names {
@@ -327,6 +331,10 @@ func geminiEnsureAccessToken(snapshotDir, source string) (string, error) {
 }
 
 func refreshGeminiOAuth(path, source string, c *geminiOAuthCredentials) (string, error) {
+	return refreshGeminiOAuthContext(context.Background(), path, source, c)
+}
+
+func refreshGeminiOAuthContext(ctx context.Context, path, source string, c *geminiOAuthCredentials) (string, error) {
 	profile := geminiOAuthProfileFor(source)
 	form := url.Values{
 		"client_id":     {profile.clientID},
@@ -334,7 +342,7 @@ func refreshGeminiOAuth(path, source string, c *geminiOAuthCredentials) (string,
 		"refresh_token": {c.RefreshToken},
 		"grant_type":    {"refresh_token"},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	endpoint, err := oauthTokenEndpoint("GEMINI_TOKEN_ENDPOINT", geminiTokenEndpointDefault)
 	if err != nil {
@@ -647,16 +655,17 @@ func geminiKeyUpstream(key string) (*proxy.Upstream, error) {
 // refreshed Bearer token. Both set TranslateGemini + Gemini so the proxy
 // dispatches to serveGemini.
 func geminiUpstream(snapshotDir string) (*proxy.Upstream, error) {
+	return geminiUpstreamWithUpdate(snapshotDir, nil)
+}
+
+func geminiUpstreamWithUpdate(snapshotDir string, update SnapshotUpdate) (*proxy.Upstream, error) {
 	if key := geminiApiKeyFromSnapshot(snapshotDir); key != "" {
 		return geminiKeyUpstream(key)
 	}
 	source := geminiOAuthSourceFromSnapshot(snapshotDir)
-	path := geminiOAuthCredsPath(snapshotDir, source)
+	path := geminiUpstreamCredentialPath(snapshotDir, source, update)
 	if _, err := loadGeminiOAuthCredentials(path, source); err != nil {
 		return nil, err
-	}
-	provider := func(ctx context.Context) (string, error) {
-		return geminiEnsureAccessToken(snapshotDir, source)
 	}
 	codeAssist, cerr := geminiCodeAssistBase(source)
 	if cerr != nil {
@@ -671,14 +680,14 @@ func geminiUpstream(snapshotDir string) (*proxy.Upstream, error) {
 	}
 	// Auto-fallback: when the snapshot also carries the other identity, retry
 	// once through it on 401/403/404 (gemini-cli ↔ antigravity failover).
-	if alt := geminiAltRouteFromSnapshot(snapshotDir, source); alt != nil {
+	if alt := geminiAltRouteFromSnapshot(snapshotDir, source, update); alt != nil {
 		target.AltRoute = alt
 	}
 	return &proxy.Upstream{
 		BaseURL:         codeAssist,
 		AuthHeader:      "Authorization",
 		AuthValuePrefix: "Bearer ",
-		AuthProvider:    provider,
+		AuthProvider:    geminiUpstreamAuth(snapshotDir, source, update),
 		TranslateGemini: true,
 		Gemini:          target,
 	}, nil
@@ -687,12 +696,12 @@ func geminiUpstream(snapshotDir string) (*proxy.Upstream, error) {
 // geminiAltRouteFromSnapshot returns an AltRoute for the OTHER OAuth identity
 // when the snapshot holds usable credentials for it, enabling single-account
 // auto auth fallback. Returns nil when no alternate is present.
-func geminiAltRouteFromSnapshot(snapshotDir, source string) *proxy.GeminiAltRoute {
+func geminiAltRouteFromSnapshot(snapshotDir, source string, update SnapshotUpdate) *proxy.GeminiAltRoute {
 	altSource := antigravityOAuthSource
 	if source == antigravityOAuthSource {
 		altSource = geminiCliOAuthSource
 	}
-	altPath := geminiOAuthCredsPath(snapshotDir, altSource)
+	altPath := geminiUpstreamCredentialPath(snapshotDir, altSource, update)
 	if _, err := loadGeminiOAuthCredentials(altPath, altSource); err != nil {
 		return nil
 	}
@@ -705,8 +714,33 @@ func geminiAltRouteFromSnapshot(snapshotDir, source string) *proxy.GeminiAltRout
 		CodeAssistBase: altBase,
 		IDEType:        altProfile.ideType,
 		UserAgent:      altProfile.userAgent,
-		AuthProvider: func(ctx context.Context) (string, error) {
-			return geminiEnsureAccessToken(snapshotDir, altSource)
-		},
+		AuthProvider:   geminiUpstreamAuth(snapshotDir, altSource, update),
 	}
+}
+
+func geminiUpstreamCredentialPath(dir, source string, update SnapshotUpdate) string {
+	if update != nil {
+		return geminiSavedOAuthCredsPath(dir, source)
+	}
+	return geminiOAuthCredsPath(dir, source)
+}
+
+func geminiUpstreamAuth(dir, source string, update SnapshotUpdate) func(context.Context) (string, error) {
+	if update == nil {
+		return func(context.Context) (string, error) { return geminiEnsureAccessToken(dir, source) }
+	}
+	return snapshotAuthProvider(dir, update, func(ctx context.Context, staged string) (string, error) {
+		path := geminiSavedOAuthCredsPath(staged, source)
+		creds, err := loadGeminiOAuthCredentials(path, source)
+		if err != nil {
+			return "", err
+		}
+		if creds.AccessToken != "" && !geminiExpired(creds, time.Now()) {
+			return creds.AccessToken, nil
+		}
+		if creds.RefreshToken == "" {
+			return "", anyerr.Newf("Gemini OAuth access token expired and no refresh_token available.", "GEMINI_NO_OAUTH")
+		}
+		return refreshGeminiOAuthContext(ctx, path, source, creds)
+	})
 }

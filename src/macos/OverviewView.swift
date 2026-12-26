@@ -552,7 +552,7 @@ struct OverviewView: View {
   }
 
   private func appIssue(_ app: DesignApp) -> String? {
-    if !isAppRouteConfigured(app) {
+    if !isAppRouteConfigured(app) && !app.hasNativeLogin {
       return model.localized("desktop.overview.no_login_chosen")
     }
     return app.issue(using: model)

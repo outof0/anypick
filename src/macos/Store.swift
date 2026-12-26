@@ -277,6 +277,7 @@ final class TrayStore: ObservableObject {
     providerId: String? = nil,
     sourceId: String? = nil,
     methodId: String? = nil,
+    refreshLogin: Bool? = nil,
     label: String? = nil,
     endpoint: String? = nil,
     apiKey: String? = nil,
@@ -296,6 +297,7 @@ final class TrayStore: ObservableObject {
   ) -> String? {
     let requestId = UUID().uuidString
     let mutation = Mutation(
+      refreshLogin: refreshLogin,
       requestId: requestId,
       operation: operation,
       providerId: providerId,

@@ -344,6 +344,7 @@ struct UsageWindow: Decodable {
 }
 
 struct UsageSnapshot: Decodable, Identifiable {
+  let lastReadingAtMs: Int?
   let providerId: String?
   var id: String { "\(client):\(account)" }
   let client: String
@@ -430,6 +431,7 @@ struct ModelRolesCommand: Encodable {
 }
 
 struct Mutation: Encodable {
+  var refreshLogin: Bool? = nil
   let version = 1
   let requestId: String
   let operation: String

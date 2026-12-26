@@ -6,12 +6,9 @@ package accounts
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -346,7 +343,7 @@ func (s *Service) SaveWithSource(ctx context.Context, providerID, name, source s
 				"ACCOUNT_EXISTS",
 				anyerr.WithSuggestions("Choose a different account name, or confirm overwrite to replace it."))
 		}
-		meta, saveErr := s.saveLockedSource(c, pv, accountName, existing, source)
+		meta, saveErr := s.saveLockedSource(c, pv, accountName, existing, source, saveSnapshot)
 		if saveErr == nil {
 			result = meta
 		}
@@ -365,6 +362,16 @@ func (s *Service) SaveWithSource(ctx context.Context, providerID, name, source s
 // credential. Requiring the existing row prevents a UI refresh from silently
 // creating a different account after a concurrent delete.
 func (s *Service) RefreshSnapshot(ctx context.Context, providerID, name string) (store.Meta, error) {
+	return s.refreshSnapshot(ctx, providerID, name, saveSnapshot)
+}
+
+// RefreshMatchingSnapshot refreshes a bulk target only when its staged login
+// can be attributed to the existing account.
+func (s *Service) RefreshMatchingSnapshot(ctx context.Context, providerID, name string) (store.Meta, error) {
+	return s.refreshSnapshot(ctx, providerID, name, saveMatchingLive)
+}
+
+func (s *Service) refreshSnapshot(ctx context.Context, providerID, name string, mode snapshotSaveMode) (store.Meta, error) {
 	pv, err := s.Providers.Get(providerID)
 	if err != nil {
 		return store.Meta{}, anyerr.Newf("Unknown provider "+providerID+".", "PROVIDER_NOT_FOUND",
@@ -388,7 +395,14 @@ func (s *Service) RefreshSnapshot(ctx context.Context, providerID, name string) 
 				anyerr.WithExitCode(anyerr.NotFound),
 			)
 		}
-		refreshed, refreshErr := s.saveLocked(c, pv, accountName, existing)
+		refreshed, refreshErr := s.saveLockedSource(c, pv, accountName, existing, "", mode)
+		var conflict *anyerr.Error
+		if errors.As(refreshErr, &conflict) && conflict.Code == "ACCOUNT_SNAPSHOT_EXISTS" {
+			return anyerr.Newf(
+				fmt.Sprintf("Cannot refresh %s/%s. %s", providerID, accountName, conflict.Message),
+				conflict.Code, anyerr.WithExitCode(conflict.ExitCode),
+				anyerr.WithSuggestions("Sign in to the account you want to refresh in the provider, then try again."))
+		}
 		if refreshErr == nil {
 			result = refreshed
 		}
@@ -456,14 +470,23 @@ func (s *Service) Delete(ctx context.Context, providerID, name string) (DeleteRe
 }
 
 func (s *Service) saveLocked(ctx context.Context, pv provider.Provider, accountName string, existing *store.Account) (store.Meta, error) {
-	return s.saveLockedSource(ctx, pv, accountName, existing, "")
+	return s.saveLockedSource(ctx, pv, accountName, existing, "", saveSnapshot)
 }
 
-func (s *Service) saveLockedSource(ctx context.Context, pv provider.Provider, accountName string, existing *store.Account, source string) (store.Meta, error) {
+type snapshotSaveMode int
+
+const (
+	saveSnapshot snapshotSaveMode = iota
+	saveBrowserRefresh
+	saveMatchingLive
+)
+
+func (s *Service) saveLockedSource(ctx context.Context, pv provider.Provider, accountName string, existing *store.Account, source string, mode snapshotSaveMode) (store.Meta, error) {
 	snapshotDir, _, err := s.Store.PrepareSnapshot(pv.ID(), accountName)
 	if err != nil {
 		return store.Meta{}, err
 	}
+	defer func() { _ = s.Store.DiscardPreparedSnapshot(snapshotDir) }()
 	var info provider.SnapshotInfo
 	if source == "" {
 		info, err = pv.Backup(snapshotDir)
@@ -478,12 +501,41 @@ func (s *Service) saveLockedSource(ctx context.Context, pv provider.Provider, ac
 		info, err = pv.Backup(snapshotDir)
 	}
 	if err != nil {
-		_ = s.Store.DiscardPreparedSnapshot(snapshotDir)
 		return store.Meta{}, err
 	}
+	if mode == saveBrowserRefresh {
+		matcher, ok := pv.(savedLoginMatcher)
+		if !ok {
+			return store.Meta{}, anyerr.Newf("This provider cannot verify a saved login refresh.", "PROVIDER_LOGIN_UNSUPPORTED")
+		}
+		match, err := matcher.SameSavedLogin(existing.SnapshotDir, snapshotDir)
+		if err != nil || !match {
+			if err != nil {
+				return store.Meta{}, err
+			}
+			return store.Meta{}, anyerr.Newf("Could not verify the browser login belongs to "+pv.ID()+"/"+accountName+".", "ACCOUNT_LOGIN_MISMATCH")
+		}
+	}
 	if err := s.ensureSnapshotNotAliased(ctx, pv.ID(), accountName, snapshotDir); err != nil {
-		_ = s.Store.DiscardPreparedSnapshot(snapshotDir)
 		return store.Meta{}, err
+	}
+	if mode == saveMatchingLive {
+		match, err := matchesStagedLogin(pv, existing.SnapshotDir, snapshotDir)
+		if err != nil {
+			return store.Meta{}, err
+		}
+		if !match {
+			return store.Meta{}, anyerr.Newf(
+				fmt.Sprintf("The current login does not match %s/%s.", pv.ID(), accountName),
+				"ACCOUNT_LOGIN_MISMATCH",
+				anyerr.WithSuggestions("Sign in to this account in the provider before refreshing it."))
+		}
+		if compare, ok := pv.(savedLoginFreshness); ok {
+			newer, err := compare.SavedLoginIsNewer(existing.SnapshotDir, snapshotDir)
+			if err != nil || newer {
+				return existing.Meta, err
+			}
+		}
 	}
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z07:00")
 	meta := store.Meta{
@@ -499,12 +551,26 @@ func (s *Service) saveLockedSource(ctx context.Context, pv provider.Provider, ac
 	if existing != nil {
 		meta.CreatedAt = existing.Meta.CreatedAt
 	}
+	if mode != saveSnapshot {
+		meta.Label = existing.Meta.Label
+		meta.Notes = existing.Meta.Notes
+	}
 	if err := s.Store.WriteMetaContext(ctx, meta, snapshotDir); err != nil {
-		_ = s.Store.DiscardPreparedSnapshot(snapshotDir)
 		return store.Meta{}, err
 	}
-	_ = s.Store.DiscardPreparedSnapshot(snapshotDir)
 	return meta, nil
+}
+
+func matchesStagedLogin(pv provider.Provider, savedDir, stagedDir string) (bool, error) {
+	saved, savedOK := SnapshotFingerprint(savedDir)
+	staged, stagedOK := SnapshotFingerprint(stagedDir)
+	if savedOK && stagedOK && saved == staged {
+		return true, nil
+	}
+	if matcher, ok := pv.(savedLoginMatcher); ok {
+		return matcher.SameSavedLogin(savedDir, stagedDir)
+	}
+	return false, nil
 }
 
 // Use switches live auth to a saved account (see useLocked). The previous
@@ -615,37 +681,7 @@ func (s *Service) DiscardLiveAuthCheckpoint(cp *Checkpoint) error {
 // doctor audit share this one function so the check and the refusal cannot
 // disagree about what "the same snapshot" means.
 func SnapshotFingerprint(dir string) (string, bool) {
-	var files []string
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !entry.Type().IsRegular() {
-			return nil
-		}
-		rel, relErr := filepath.Rel(dir, path)
-		if relErr != nil {
-			return relErr
-		}
-		files = append(files, rel)
-		return nil
-	})
-	if err != nil || len(files) == 0 {
-		return "", false
-	}
-	sort.Strings(files)
-	digest := sha256.New()
-	for _, rel := range files {
-		raw, readErr := os.ReadFile(filepath.Join(dir, rel))
-		if readErr != nil {
-			return "", false
-		}
-		_, _ = digest.Write([]byte(rel))
-		_, _ = digest.Write([]byte{0})
-		_, _ = digest.Write(raw)
-		_, _ = digest.Write([]byte{0})
-	}
-	return hex.EncodeToString(digest.Sum(nil)), true
+	return store.SnapshotFingerprint(dir)
 }
 
 // ensureSnapshotNotAliased refuses to save one credential store under a second
@@ -856,9 +892,12 @@ func (s *Service) Current(ctx context.Context, providerID string) (*CurrentResul
 	} else {
 		out.IsLiveMatch = live.Present
 	}
-	// Identity fallback: refreshed tokens can change material while keeping
-	// the same upstream identity.
+	// Providers that verify saved logins can distinguish scopes even when the
+	// display identity is the same. Other providers can fall back to identity
+	// when token rotation changes their credential material.
+	_, verifiesSavedLogin := pv.(savedLoginMatcher)
 	if !out.IsLiveMatch && account.Meta.CredentialKind != "proxy-only" &&
+		(!verifiesSavedLogin || !out.LiveMatchKnown) &&
 		provider.AccountScopedIdentity(live.Identity) &&
 		identitiesEqual(account.Meta.Identity, live.Identity) {
 		out.IsLiveMatch = true

@@ -2,13 +2,17 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,7 +24,7 @@ func (p *claude) LiveUsage(ctx context.Context) (*LiveUsage, error) {
 	if err != nil || credential == nil {
 		return nil, err
 	}
-	return claudeUsageFromCredential(ctx, credential.credential)
+	return p.cachedQuota(ctx, credential.credential)
 }
 
 func (p *claude) LiveQuotaForSnapshot(ctx context.Context, file SnapshotFileReader) (*LiveUsage, error) {
@@ -35,7 +39,7 @@ func (p *claude) LiveQuotaForSnapshot(ctx context.Context, file SnapshotFileRead
 	if !claudeSameLogin(credential.credential, claudeSnapshotCredential(raw)) {
 		return nil, nil
 	}
-	return claudeUsageFromCredential(ctx, credential.credential)
+	return p.cachedQuota(ctx, credential.credential)
 }
 
 // SnapshotUsage reads a saved Claude account's windows from its snapshot.
@@ -52,7 +56,85 @@ func (p *claude) ReadSavedQuota(ctx context.Context, file SnapshotFileReader) (*
 	if credential == "" {
 		return nil, fmt.Errorf("claude snapshot has no credential")
 	}
-	return claudeUsageFromCredential(ctx, credential)
+	return p.cachedQuota(ctx, credential)
+}
+
+type claudeQuotaReading struct {
+	usage *LiveUsage
+	err   error
+	until time.Time
+}
+
+type claudeQuotaCache struct {
+	mu      sync.Mutex
+	entries map[[32]byte]claudeQuotaReading
+}
+
+type claudeQuotaRateLimit struct{ until time.Time }
+
+func (e *claudeQuotaRateLimit) Error() string { return ErrQuotaRateLimited.Error() }
+func (e *claudeQuotaRateLimit) Unwrap() error { return ErrQuotaRateLimited }
+
+func (p *claude) cachedQuota(ctx context.Context, credential string) (*LiveUsage, error) {
+	endpoint, err := oauthTokenEndpoint("ANYPICK_CLAUDE_USAGE_ENDPOINT", "https://api.anthropic.com/api/oauth/usage")
+	if err != nil {
+		return nil, err
+	}
+	key := sha256.Sum256([]byte(endpoint + "\x00" + readClaudeLoginTokens(credential).Access))
+	p.quota.mu.Lock()
+	defer p.quota.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	for token, entry := range p.quota.entries {
+		if !now.Before(entry.until) && claudePreviousQuota(entry.usage, now) == nil {
+			delete(p.quota.entries, token)
+		}
+	}
+	previous := p.quota.entries[key]
+	if now.Before(previous.until) {
+		if previous.err != nil {
+			return claudePreviousQuota(previous.usage, now), previous.err
+		}
+		return previous.usage, nil
+	}
+	usage, err := claudeUsageFromCredential(ctx, credential)
+	var limited *claudeQuotaRateLimit
+	switch {
+	case errors.As(err, &limited):
+		usage = claudePreviousQuota(previous.usage, now)
+		p.rememberQuota(key, claudeQuotaReading{usage: usage, err: err, until: limited.until})
+	case err == nil && usage != nil:
+		now = time.Now()
+		usage.FetchedAtMs = now.UnixMilli()
+		p.rememberQuota(key, claudeQuotaReading{usage: usage, until: now.Add(time.Minute)})
+	}
+	return usage, err
+}
+
+func claudePreviousQuota(usage *LiveUsage, now time.Time) *LiveUsage {
+	if usage == nil || now.Sub(time.UnixMilli(usage.FetchedAtMs)) >= 15*time.Minute {
+		return nil
+	}
+	return usage
+}
+
+func (p *claude) rememberQuota(key [32]byte, entry claudeQuotaReading) {
+	if p.quota.entries == nil {
+		p.quota.entries = make(map[[32]byte]claudeQuotaReading)
+	}
+	p.quota.entries[key] = entry
+}
+
+func claudeQuotaRetryAt(retryAfter string, now time.Time) time.Time {
+	if n, err := strconv.ParseInt(retryAfter, 10, 32); err == nil && n > 0 {
+		return now.Add(time.Duration(n) * time.Second)
+	}
+	if when, err := http.ParseTime(retryAfter); err == nil && when.After(now) {
+		return when
+	}
+	return now.Add(time.Minute)
 }
 
 func claudeUsageFromCredential(ctx context.Context, credential string) (*LiveUsage, error) {
@@ -79,7 +161,7 @@ func claudeUsageFromCredential(ctx context.Context, credential string) (*LiveUsa
 		return nil, fmt.Errorf("claude OAuth login lacks profile scope")
 	}
 	if auth.OAuth.ExpiresAt > 0 && auth.OAuth.ExpiresAt <= time.Now().UnixMilli() {
-		return nil, ErrQuotaLoginRequired
+		return nil, claudeQuotaAuthError(credential)
 	}
 	endpoint, err := oauthTokenEndpoint("ANYPICK_CLAUDE_USAGE_ENDPOINT", "https://api.anthropic.com/api/oauth/usage")
 	if err != nil {
@@ -98,7 +180,10 @@ func claudeUsageFromCredential(ctx context.Context, credential string) (*LiveUsa
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, ErrQuotaLoginRequired
+		return nil, claudeQuotaAuthError(credential)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, &claudeQuotaRateLimit{until: claudeQuotaRetryAt(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("claude usage HTTP %d", resp.StatusCode)
@@ -108,6 +193,14 @@ func claudeUsageFromCredential(ctx context.Context, credential string) (*LiveUsa
 		return nil, fmt.Errorf("claude usage response unreadable")
 	}
 	return parseClaudeUsage(raw)
+}
+
+func claudeQuotaAuthError(credential string) error {
+	tokens := readClaudeLoginTokens(credential)
+	if claudeTokenMayBeUsable(tokens.Refresh, tokens.RefreshExpiresAt, time.Now().UnixMilli()) {
+		return ErrQuotaRenewalRequired
+	}
+	return ErrQuotaLoginRequired
 }
 
 func parseClaudeUsage(raw []byte) (*LiveUsage, error) {

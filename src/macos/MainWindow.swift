@@ -5,7 +5,7 @@ import SwiftUI
 struct MainWindow: View {
   @ObservedObject var model: MacOSDesignModel
   @Environment(\.openWindow) private var openWindow
-  @State private var path = NavigationPath()
+  @State private var path: [DesignRouteID] = []
   /// Window content height, so sheets cap their scroll area to what fits.
   @State private var windowHeight: CGFloat = 0
 
@@ -80,12 +80,25 @@ struct MainWindow: View {
         AnyPickAppDelegate.registeredMainWindow = window
       }
     )
-    .onChange(of: model.destination) { path = NavigationPath() }
+    .onChange(of: model.destination) { path = [] }
+    .onChange(of: firstUnavailableAccountRoute) {
+      // A detail view can disappear as soon as its account is removed. Keep
+      // the pop on the window that owns the path so it survives that update.
+      guard let index = firstUnavailableAccountRoute else { return }
+      path.removeSubrange(index...)
+    }
     .onChange(of: model.pendingAccountDetailID) { _, id in
       guard let id else { return }
       model.destination = .accounts
       path.append(DesignRouteID.account(id))
       model.pendingAccountDetailID = nil
+    }
+  }
+
+  private var firstUnavailableAccountRoute: Int? {
+    path.firstIndex { route in
+      guard case .account(let id) = route else { return false }
+      return !model.accounts.contains { $0.id == id }
     }
   }
 
@@ -192,15 +205,7 @@ struct MainWindow: View {
             case .app(let id):
               AppDetailView(model: model, appID: id)
             case .account(let id):
-              if let account = model.accounts.first(where: { $0.id == id }) {
-                AccountDetailView(model: model, accountID: account.id)
-              } else {
-                DesignEmptyState(
-                  title: model.localized("desktop.main.account_unavailable_title"),
-                  message: model.localized("desktop.main.account_unavailable_detail"),
-                  symbol: "person.2"
-                )
-              }
+              AccountDetailView(model: model, accountID: id)
             case .proxy(let id):
               ProxyDetailView(model: model, proxyID: id)
             case .proxyHub:

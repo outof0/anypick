@@ -271,14 +271,22 @@ func (s *Server) mutateAccountRefreshQuota(ctx context.Context, m Mutate, result
 	switch {
 	case errors.Is(err, provider.ErrQuotaLoginRequired):
 		return result.Fail(anyerr.Newf("Sign in again to check this account's quota.", "QUOTA_LOGIN_REQUIRED"))
+	case errors.Is(err, provider.ErrQuotaRenewalRequired):
+		return result.Fail(anyerr.Newf("Use this account in its native app to renew the session, then check quota again.", "QUOTA_RENEWAL_REQUIRED"))
+	case errors.Is(err, provider.ErrQuotaRateLimited):
+		return result.Fail(anyerr.Newf("The provider is limiting quota requests. Try again after its cooldown.", "QUOTA_RATE_LIMITED"))
 	case errors.Is(err, provider.ErrSavedQuotaUnavailable):
 		return result.Fail(anyerr.Newf("This saved login does not have a supported quota source.", "QUOTA_UNAVAILABLE"))
 	case err != nil || usage == nil || len(usage.Windows) == 0:
 		return result.Fail(anyerr.Newf("The provider did not return quota. Try again later.", "QUOTA_UNAVAILABLE"))
 	}
+	checkedAt := usage.FetchedAtMs
+	if checkedAt == 0 {
+		checkedAt = time.Now().UnixMilli()
+	}
 	entry := savedAccountQuota{
 		Digest:     digest,
-		SavedQuota: SavedQuota{FetchedAtMs: time.Now().UnixMilli(), Windows: usage.Windows},
+		SavedQuota: SavedQuota{FetchedAtMs: checkedAt, Windows: usage.Windows},
 	}
 	if err := s.persistSavedQuota(ctx, *account, entry); err != nil {
 		return result.Fail(err)
@@ -1310,10 +1318,11 @@ func (s *Server) handleAccountLogin(_ context.Context, m Mutate) error {
 			attempt = s.Deps.Accounts.Login
 		}
 		login, err := attempt(attemptCtx, m.ProviderID, accounts.LoginOptions{
-			MethodID: strings.TrimSpace(m.MethodID),
-			Source:   strings.TrimSpace(m.SourceID),
-			Name:     strings.TrimSpace(m.Name),
-			Label:    strings.TrimSpace(m.Label),
+			MethodID:        strings.TrimSpace(m.MethodID),
+			Source:          strings.TrimSpace(m.SourceID),
+			Name:            strings.TrimSpace(m.Name),
+			Label:           strings.TrimSpace(m.Label),
+			RefreshExisting: m.RefreshLogin,
 		})
 		result := loginOutcome(m.RequestID, login, err)
 		// The sheet has been waiting on this frame; publish it before the

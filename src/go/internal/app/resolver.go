@@ -40,7 +40,7 @@ func (r *snapshotUpstreamResolver) ResolveUpstream(ctx context.Context, provider
 	if acct == nil {
 		return r.resolveWithoutAccount(ctx, pv, providerID, accountName)
 	}
-	return resolveSnapshotUpstream(pv, acct.SnapshotDir, providerID, accountName)
+	return r.resolveSnapshotUpstream(pv, acct.SnapshotDir, providerID, accountName)
 }
 
 // ResolveStartupUpstream reads the cache the parent just materialized. The
@@ -58,7 +58,7 @@ func (r *snapshotUpstreamResolver) ResolveStartupUpstream(ctx context.Context, p
 	if acct == nil || !snapshotCacheReady(acct.SnapshotDir) {
 		return nil, fmt.Errorf("snapshot cache is not ready for %s/%s", providerID, accountName)
 	}
-	return resolveSnapshotUpstream(pv, acct.SnapshotDir, providerID, accountName)
+	return r.resolveSnapshotUpstream(pv, acct.SnapshotDir, providerID, accountName)
 }
 
 func snapshotCacheReady(dir string) bool {
@@ -66,7 +66,15 @@ func snapshotCacheReady(dir string) bool {
 	return err == nil && len(entries) > 0
 }
 
-func resolveSnapshotUpstream(pv provider.Provider, snapshotDir, providerID, accountName string) (*proxy.Upstream, error) {
+func (r *snapshotUpstreamResolver) resolveSnapshotUpstream(pv provider.Provider, snapshotDir, providerID, accountName string) (*proxy.Upstream, error) {
+	if rotating, ok := pv.(interface {
+		ResolveSavedUpstream(string, provider.SnapshotUpdate) (*proxy.Upstream, error)
+	}); ok {
+		up, err := rotating.ResolveSavedUpstream(snapshotDir, func(ctx context.Context, edit func(context.Context, string) error) error {
+			return r.store.UpdateSnapshot(ctx, providerID, accountName, edit)
+		})
+		return withCatalogScope(up, providerID, accountName), err
+	}
 	compat, ok := pv.(interface {
 		ResolveUpstream(snapshotDir string) (*proxy.Upstream, error)
 	})

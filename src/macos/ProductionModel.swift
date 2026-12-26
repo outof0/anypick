@@ -973,6 +973,27 @@ final class ProductionDesignModel: MacOSDesignModel {
   override func refreshAccount(id: String) {
     // Keep a result trail for row actions; failures surface through feedback.
     if let account = store.accounts.first(where: { $0.id == id }) {
+      if account.providerId == "claude" {
+        let source = accountProvider(for: account.providerId)
+        let methods = source?.loginMethods?.filter(\.available) ?? []
+        guard methods.count == 1, let method = methods.first else {
+          showFeedback("Claude Code browser sign-in is unavailable. Open Claude Code and sign in to this account.", kind: .error)
+          return
+        }
+        guard let requestID = store.mutate(
+          operation: "account-login",
+          name: account.name,
+          providerId: account.providerId,
+          sourceId: method.sourceID ?? source?.sourceId,
+          methodId: method.id,
+          refreshLogin: true,
+          label: account.label,
+          activityLabel: "Refreshing \(account.label) login"
+        ) else { return }
+        pendingOperations[requestID] = "account-login"
+        operationResult = nil
+        return
+      }
       guard
         let requestID = store.mutate(
           operation: "account-refresh",

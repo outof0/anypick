@@ -200,17 +200,28 @@ func refreshGrokSession(authPath string, s grokSession) (grokSession, error) {
 		}
 		s = latest
 	}
+	return redeemGrokSession(context.Background(), authPath, s)
+}
 
-	tokenURL, err := resolveGrokTokenEndpoint(s.oidcIssuer)
-	if err != nil {
-		return grokSession{}, err
+// redeemGrokSession runs under either the live-auth file lock or the saved
+// account coordinator. The caller owns persistence of a saved snapshot.
+func redeemGrokSession(ctx context.Context, authPath string, s grokSession) (grokSession, error) {
+	if s.refreshToken == "" {
+		return grokSession{}, anyerr.Newf(
+			"Grok access token expired and no refresh_token available. Run: grok login",
+			"NO_LIVE_AUTH")
 	}
 	// GROK_TOKEN_ENDPOINT overrides discovery for tests. Like the Gemini
 	// hook it honors loopback URLs only and fails closed otherwise, so a
 	// poisoned environment cannot redirect the refresh grant elsewhere.
 	// Production always goes through the pinned xAI issuer above.
-	if v := strings.TrimSpace(os.Getenv("GROK_TOKEN_ENDPOINT")); v != "" {
-		if tokenURL, err = oauthTokenEndpoint("GROK_TOKEN_ENDPOINT", tokenURL); err != nil {
+	tokenURL, err := oauthTokenEndpoint("GROK_TOKEN_ENDPOINT", "")
+	if err != nil {
+		return grokSession{}, err
+	}
+	if tokenURL == "" {
+		tokenURL, err = resolveGrokTokenEndpoint(s.oidcIssuer)
+		if err != nil {
 			return grokSession{}, err
 		}
 	}
@@ -219,7 +230,7 @@ func refreshGrokSession(authPath string, s grokSession) (grokSession, error) {
 		"refresh_token": {s.refreshToken},
 		"client_id":     {s.oidcClientID},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), grokOIDCTimeout)
+	ctx, cancel := context.WithTimeout(ctx, grokOIDCTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -540,6 +551,12 @@ func writeGrokAuthAtomic(authPath string, raw []byte) error {
 // AuthProvider so it refreshes per request; static ExtraHeaders pin the client
 // version the upstream expects. authPath is the snapshot auth.json.
 func grokUpstream(authPath string) (*proxy.Upstream, error) {
+	return grokUpstreamWithAuth(authPath, func(context.Context) (string, error) {
+		return grokEnsureAccessToken(authPath)
+	})
+}
+
+func grokUpstreamWithAuth(authPath string, provider func(context.Context) (string, error)) (*proxy.Upstream, error) {
 	// Fail fast when the snapshot has no usable session so the proxy refuses to
 	// start with a clear error rather than 401-ing the first request.
 	if _, err := loadGrokSession(authPath); err != nil {
@@ -554,7 +571,6 @@ func grokUpstream(authPath string) (*proxy.Upstream, error) {
 		{Name: "x-grok-client-identifier", Value: "anypick-grok-proxy"},
 		{Name: "user-agent", Value: "anypick-grok-proxy/" + grokClientVersion},
 	}
-	provider := func(ctx context.Context) (string, error) { return grokEnsureAccessToken(authPath) }
 	return &proxy.Upstream{
 		BaseURL:            base,
 		AuthHeader:         "Authorization",
@@ -567,7 +583,7 @@ func grokUpstream(authPath string) (*proxy.Upstream, error) {
 		// (`/required: null is not of type "array"`). An empty required list
 		// is the semantically identical valid shape.
 		SanitizeAnthropicBody: grokSanitizeAnthropicBody,
-		ModelDiscovery:        grokModelDiscovery(authPath),
+		ModelDiscovery:        grokModelDiscovery(provider),
 		MapModel:              grokMapModel,
 		// Native Anthropic target on the same base — cli-chat-proxy.grok.com
 		// speaks both shapes.
@@ -615,9 +631,9 @@ func grokMapModel(model string) string {
 // which the proxy forwards verbatim and Grok serves. A dead login still
 // publishes the static list so the user can pick a model; the proxy itself
 // keeps failing fast on unusable snapshots and per-request on expired tokens.
-func grokModelDiscovery(authPath string) func(context.Context) ([]string, error) {
+func grokModelDiscovery(auth func(context.Context) (string, error)) func(context.Context) ([]string, error) {
 	return func(ctx context.Context) ([]string, error) {
-		if token, err := grokEnsureAccessToken(authPath); err == nil && token != "" {
+		if token, err := auth(ctx); err == nil && token != "" {
 			if live, lerr := fetchGrokLiveModels(ctx, token); lerr == nil && len(live) > 0 {
 				return live, nil
 			}

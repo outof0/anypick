@@ -6,6 +6,10 @@ Conventional Commits by `changelogithub`, are on
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.5
+
+Preserve saved logins when switching accounts, refreshing snapshots in bulk, or rotating credentials. On macOS, renew a saved Claude Code login through the browser, with an account check before AnyPick replaces the snapshot. Keep the last Claude quota reading during rate limits, and return to the Accounts list when the open account is removed.
+
 ## 1.2.4
 
 Desktop Accounts and Apps follow changes to native provider sign-ins and show quota for the account they can verify. Refresh quota from saved Claude Code, Codex, Grok, Gemini CLI, Antigravity, and OpenCode Zen/Go accounts, and see the last successful reading and its check time in account details.

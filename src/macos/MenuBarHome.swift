@@ -117,6 +117,10 @@ struct MenuBarAppCard: View {
       let count = max(app.accountCount, trayAccountRoutes(in: app).count)
       return model.localized("desktop.menu_bar.using_route_count", count: count, replacing: ["route": name, "count": String(count)])
     }
+    if app.hasNativeLogin {
+      let current = model.localized("desktop.common.current")
+      return app.detail.isEmpty ? current : "\(current) · \(app.detail)"
+    }
     return app.detail
   }
 
@@ -137,11 +141,21 @@ struct MenuBarAppCard: View {
     let options = trayAccountRoutes(in: app)
     let selected = options.first { $0.id == app.selectedRouteID }
     let rest = options.filter { $0.id != selected?.id }
-    let shown = Array(([selected].compactMap { $0 } + rest).prefix(compact ? 2 : 3))
+    let directIsCurrent = selected == nil && app.hasNativeLogin && !isAppRouteConfigured(app)
+    let slots = (compact ? 2 : 3) - (directIsCurrent ? 1 : 0)
+    let shown = Array(([selected].compactMap { $0 } + rest).prefix(slots))
     let more = max(0, max(app.accountCount, options.count) - shown.count)
 
     return VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 5) {
+        if directIsCurrent {
+          TrayAccountChip(
+            title: app.nativeLoginIdentity ?? model.localized("desktop.app_detail.direct_login"),
+            selected: true,
+            compact: compact
+          )
+          .accessibilityIdentifier("tray.app.\(app.id).current-live-login")
+        }
         ForEach(shown) { route in
           TrayAccountChip(
             title: route.name,
@@ -165,6 +179,10 @@ struct MenuBarAppCard: View {
         }
       }
       if !compact, model.showUsage {
+        if let reading = app.usageLastReadingAt {
+          Text("Last quota reading at \(reading.formatted(date: .omitted, time: .shortened))")
+            .foregroundStyle(.secondary)
+        }
         ForEach(app.usageWindows) { window in
           VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {

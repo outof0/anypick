@@ -189,6 +189,29 @@ func (p *opencode) Restore(srcDir string) error {
 	return atomicfile.Write(dest, data, 0o600)
 }
 
+func (p *opencode) SameSavedLogin(savedDir, stagedDir string) (bool, error) {
+	return sameSnapshotAuth(savedDir, stagedDir, "auth.json", func(live, saved map[string]json.RawMessage) bool {
+		return sameAuthEntries(live, saved, func(a, b map[string]json.RawMessage) bool {
+			kind := stringField(a, "type")
+			if kind != stringField(b, "type") {
+				return false
+			}
+			if kind != "oauth" {
+				return sameNonempty(stringField(a, "key"), stringField(b, "key"))
+			}
+			aID, bID := stringField(a, "accountId"), stringField(b, "accountId")
+			if aID != "" && bID != "" && aID != bID {
+				return false
+			}
+			aAccess, aRefresh := stringField(a, "access"), stringField(a, "refresh")
+			bAccess := stringField(b, "access")
+			return (sameNonempty(aID, bID) && sameJWTPrincipal(aAccess, bAccess)) ||
+				sameNonempty(aAccess, bAccess) ||
+				sameNonempty(aRefresh, stringField(b, "refresh"))
+		})
+	})
+}
+
 func (p *opencode) DescribeSnapshot(srcDir string) (SnapshotInfo, error) {
 	raw, err := os.ReadFile(filepath.Join(srcDir, "auth.json"))
 	if err != nil {

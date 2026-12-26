@@ -3,8 +3,12 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +20,103 @@ import (
 	"github.com/outof0/anypick/go/internal/refs"
 	"github.com/outof0/anypick/go/internal/store"
 )
+
+func TestSnapshotResolverKeepsRotatedGrantAfterCacheRebuild(t *testing.T) {
+	for _, tc := range []struct {
+		id, file, env, body string
+	}{
+		{"cline", "auth.json", "CLINE_API_BASE_URL", `{"version":1,"kind":"subscription","accessToken":"old-access","refreshToken":"old-refresh","expiresAtMs":1}`},
+		{"gemini", "oauth_creds.json", "GEMINI_TOKEN_ENDPOINT", `{"access_token":"old-access","refresh_token":"old-refresh","expiry_date":1}`},
+		{"grok", "auth.json", "GROK_TOKEN_ENDPOINT", `{"https://auth.x.ai::test":{"key":"old-access","refresh_token":"old-refresh","expires_at":"2020-01-01T00:00:00Z","oidc_client_id":"test"}}`},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var token string
+				if tc.id == "cline" {
+					var body map[string]string
+					_ = json.NewDecoder(r.Body).Decode(&body)
+					token = body["refreshToken"]
+				} else {
+					_ = r.ParseForm()
+					token = r.PostForm.Get("refresh_token")
+				}
+				if r.Method != http.MethodPost || token != "old-refresh" || calls.Add(1) != 1 {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if tc.id == "cline" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]string{
+						"accessToken": "new-access", "refreshToken": "new-refresh",
+						"expiresAt": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+					}})
+					return
+				}
+				_, _ = w.Write([]byte(`{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}`))
+			}))
+			defer server.Close()
+			t.Setenv(tc.env, server.URL)
+			t.Setenv("GEMINI_OAUTH_SOURCE", "")
+			root := t.TempDir()
+			database, err := db.Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+			st := store.New(root, database)
+			reg := provider.NewRegistry()
+			if err := provider.RegisterBuiltin(reg, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			dir, _, err := st.PrepareSnapshot(tc.id, "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.WriteMetaContext(ctx, store.Meta{Provider: tc.id, Name: "work", Label: "Keep this name"}, dir); err != nil {
+				t.Fatal(err)
+			}
+			r := &snapshotUpstreamResolver{store: st, providers: reg}
+			// The detached proxy uses the startup resolver on the first request.
+			up, err := r.ResolveStartupUpstream(ctx, tc.id, "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Parallel requests share the grant even when the issuer accepts
+			// the original refresh token only once.
+			results := make(chan bool, 2)
+			for range 2 {
+				go func() {
+					token, err := up.AuthProvider(ctx)
+					results <- err == nil && strings.HasSuffix(token, "new-access")
+				}()
+			}
+			for range 2 {
+				if !<-results {
+					t.Error("authorization did not use the renewed token")
+				}
+			}
+			reopened, err := r.ResolveUpstream(ctx, tc.id, "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if token, err := reopened.AuthProvider(ctx); err != nil || !strings.HasSuffix(token, "new-access") {
+				t.Fatalf("authorization after rebuilding cache did not use renewed token: %v", err)
+			}
+			account, err := st.Require(ctx, tc.id, "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(account.SnapshotDir, tc.file))
+			if err != nil || !strings.Contains(string(raw), "new-refresh") || account.Meta.Label != "Keep this name" || calls.Load() != 1 {
+				t.Fatalf("renewed grant or account metadata did not survive reload (requests: %d, read: %v)", calls.Load(), err)
+			}
+		})
+	}
+}
 
 // A saved native OpenCode account must resolve through the provider instead of
 // falling through to the resolver's "no builtin upstream for provider" error:
