@@ -255,22 +255,25 @@ with that account's saved credential. AnyPick keeps the current login in place
 and shows the last successful reading and when it was checked. This works for
 Claude Code, Codex, Grok, Gemini CLI, Antigravity, and OpenCode accounts with a
 saved Zen/Go platform key. A Gemini backup containing both CLI and Antigravity
-credentials needs an explicit saved source. Expired saved sessions require a
-fresh sign-in.
+credentials needs an explicit saved source. If Claude Code can still renew the
+session, use the account in Claude Code and check its quota again. If the
+session has expired, use **Refresh login** in the macOS account details and
+sign in to that same account.
 
 ## Managing saved accounts
 
 ```bash
 anypick account list                   # or: anypick list accounts
-anypick account refresh codex          # refresh the live login
+anypick account refresh codex          # refresh saved snapshots for Codex
 anypick account refresh codex work     # refresh one saved account
 anypick account refresh codex --all    # refresh every saved account
 anypick account remove codex old -y
 ```
 
-`refresh` renews OAuth tokens in place. The account keeps its name, so bindings
-that point at it keep working; nothing needs re-binding. It exits non-zero if any
-target failed, and prints which one.
+`refresh` copies the provider's current local credentials into the saved
+snapshot. Sign in to the intended account in its native tool first. The
+account keeps its name and existing bindings. A refresh of one named account
+exits non-zero on failure. Bulk refresh updates only snapshots that match the current login and reports each result separately.
 
 `remove` also removes every named Codex profile whose route was that account
 (see [Named Codex profiles](/docs/reference/cli#named-codex-profiles)). A

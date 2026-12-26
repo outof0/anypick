@@ -40,7 +40,10 @@ extension ProductionDesignModel {
               resetsAtMs: $0.resetsAtMs, limitWindowSeconds: $0.limitWindowSeconds, group: $0.group)
           }
         )
-      }
+      },
+      liveQuotaLastReadingAt: account.active ? store.usage.first {
+        $0.providerId == account.providerId && $0.account == account.name
+      }?.lastReadingAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil
     )
   }
 

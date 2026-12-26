@@ -177,6 +177,10 @@ func TestRefreshSnapshotRefusesAnotherAccountsSnapshot(t *testing.T) {
 	if !strings.Contains(ae.Message, "grok/a") {
 		t.Fatalf("refusal names the snapshot owner: %q", ae.Message)
 	}
+	if !strings.Contains(ae.Message, "grok/b") || len(ae.Suggestions) != 1 ||
+		!strings.Contains(ae.Suggestions[0], "Sign in") {
+		t.Fatalf("refusal should identify the refresh target and guide sign-in: %v, %v", ae.Message, ae.Suggestions)
+	}
 }
 
 // The doctor audit reports legacy pairs the save guard can only refuse to

@@ -361,12 +361,17 @@ func validateMutate(fields map[string]json.RawMessage) error {
 		_ = json.Unmarshal(fields["sourceId"], &sourceID)
 		_ = json.Unmarshal(fields["name"], &loginName)
 		_ = json.Unmarshal(fields["label"], &loginLabel)
+		var refreshLogin bool
+		if hasKey(fields, "refreshLogin") &&
+			(json.Unmarshal(fields["refreshLogin"], &refreshLogin) != nil || (refreshLogin && loginName == "")) {
+			return fmt.Errorf("invalid account-login refresh target")
+		}
 		if !safeStr(providerID, 64) || !safeStr(methodID, 128) ||
 			(hasKey(fields, "sourceId") && !safeStr(sourceID, 64)) ||
 			(hasKey(fields, "name") && !safeStr(loginName, 128)) ||
 			!safeOptional(loginLabel, 160) ||
 			!keysSubset(fields, "version", "requestId", "operation",
-				"providerId", "sourceId", "methodId", "name", "label") {
+				"providerId", "sourceId", "methodId", "name", "label", "refreshLogin") {
 			return fmt.Errorf("invalid account-login payload")
 		}
 	case "account-save":

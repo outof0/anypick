@@ -17,7 +17,7 @@ extension View {
 extension DesignApp {
   /// Copy shown when an app has no working login; `nil` keeps the row clean.
   @MainActor func issue(using model: MacOSDesignModel) -> String? {
-    if !isAppRouteConfigured(self) {
+    if !isAppRouteConfigured(self) && !hasNativeLogin {
       return model.localized("desktop.app_detail.issue_no_login")
     }
     switch status {

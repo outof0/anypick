@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/outof0/anypick/go/internal/anyerr"
@@ -194,6 +195,82 @@ func (s *AccountStore) readSnapshot(ctx context.Context, providerID, name string
 	return files, hex.EncodeToString(digest.Sum(nil)), nil
 }
 
+// UpdateSnapshot gives a provider a private copy of the latest committed
+// credentials under the same lock used by save, switch and delete. External
+// token exchange must complete here rather than mutate the materialized cache.
+func (s *AccountStore) UpdateSnapshot(ctx context.Context, providerID, name string, edit func(context.Context, string) error) error {
+	return s.mutate(ctx, providerID, func(ctx context.Context) error {
+		account, err := s.CachedAccount(ctx, providerID, name)
+		if err != nil {
+			return err
+		}
+		if account == nil {
+			return anyerr.New("The saved account is no longer available.", "ACCOUNT_NOT_FOUND")
+		}
+		staged, _, err := s.PrepareSnapshot(providerID, name)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = s.DiscardPreparedSnapshot(staged) }()
+		if err := s.CopySnapshotFiles(ctx, providerID, name, staged); err != nil {
+			return err
+		}
+		base, ok := SnapshotFingerprint(staged)
+		if !ok {
+			return anyerr.New("The saved account has no readable credential files.", "SNAPSHOT_INVALID")
+		}
+		pendingRoot := filepath.Join(account.AccountDir, "pending-refresh")
+		pending := filepath.Join(pendingRoot, base)
+		commit := func() error {
+			meta := account.Meta
+			meta.UpdatedAt = nowISO()
+			// The server can consume a refresh grant before the caller
+			// cancels. Finish saving the replacement and retain it for a
+			// retry if SQLite cannot commit.
+			err := s.WriteMetaContext(context.WithoutCancel(ctx), meta, pending)
+			if err == nil {
+				_ = os.RemoveAll(pending)
+			}
+			return err
+		}
+		if _, err := os.Stat(pending); err == nil {
+			if err := commit(); err != nil {
+				return err
+			}
+			if err := s.CopySnapshotFiles(ctx, providerID, name, staged); err != nil {
+				return err
+			}
+			base, ok = SnapshotFingerprint(staged)
+			if !ok {
+				return anyerr.New("The recovered credential files could not be read.", "SNAPSHOT_INVALID")
+			}
+			pending = filepath.Join(pendingRoot, base)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(pendingRoot, 0o700); err != nil {
+			return err
+		}
+		if err := edit(ctx, staged); err != nil {
+			return err
+		}
+		next, ok := SnapshotFingerprint(staged)
+		if !ok {
+			return anyerr.New("The refreshed credential files could not be read.", "SNAPSHOT_INVALID")
+		}
+		if next == base {
+			return nil
+		}
+		if err := os.Rename(staged, pending); err != nil {
+			return err
+		}
+		return commit()
+	})
+}
+
 // MaterializeSnapshot rebuilds the on-disk snapshot cache from committed BLOB
 // rows. Path traversal and collisions are rejected.
 func MaterializeSnapshot(root string, d *sql.DB, providerID, name string) error {
@@ -264,4 +341,39 @@ func MaterializeSnapshot(root string, d *sql.DB, providerID, name string) error 
 		}
 	}
 	return nil
+}
+
+// SnapshotFingerprint identifies the contents of a complete snapshot.
+func SnapshotFingerprint(dir string) (string, bool) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(dir, path)
+		if relErr != nil {
+			return relErr
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil || len(files) == 0 {
+		return "", false
+	}
+	sort.Strings(files)
+	digest := sha256.New()
+	for _, rel := range files {
+		raw, readErr := os.ReadFile(filepath.Join(dir, rel))
+		if readErr != nil {
+			return "", false
+		}
+		_, _ = digest.Write([]byte(rel))
+		_, _ = digest.Write([]byte{0})
+		_, _ = digest.Write(raw)
+		_, _ = digest.Write([]byte{0})
+	}
+	return hex.EncodeToString(digest.Sum(nil)), true
 }

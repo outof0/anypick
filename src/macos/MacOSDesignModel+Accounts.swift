@@ -40,7 +40,7 @@ extension MacOSDesignModel {
   }
 
   func savedQuotaCheckedAt(for account: DesignAccount) -> Date? {
-    if let live = accountUsage?[account.id], !live.isEmpty { return nil }
+    if let live = accountUsage?[account.id], !live.isEmpty { return account.liveQuotaLastReadingAt }
     return account.savedQuota?.checkedAt
   }
 

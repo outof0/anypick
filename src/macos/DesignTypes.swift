@@ -399,7 +399,10 @@ struct DesignApp: Identifiable, Hashable {
   var modelUnavailableReason: String? = nil
   var usageWindows: [DesignUsageWindow] = []
   var usageRemaining: String? = nil
+  var usageLastReadingAt: Date? = nil
   var attentionMessage: String? = nil
+  var hasNativeLogin = false
+  var nativeLoginIdentity: String? = nil
 }
 
 struct DesignCodexProfileSource: Identifiable, Hashable {
@@ -477,6 +480,7 @@ struct DesignAccount: Identifiable, Hashable {
   var providerID: String = ""
   var canRefreshQuota = false
   var savedQuota: DesignSavedQuota? = nil
+  var liveQuotaLastReadingAt: Date? = nil
   /// Engine answer for a reviewed backup entry: true when importing it
   /// would replace a saved account. Nil on rows that are not an import
   /// review, which still match by provider and name.

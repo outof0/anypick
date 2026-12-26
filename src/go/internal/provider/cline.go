@@ -410,35 +410,64 @@ func (p *cline) DescribeSnapshot(srcDir string) (SnapshotInfo, error) {
 // path is probed, and only an invalid-grant rejection means signing in again.
 // Transport errors fail open — the vendor decides at request time.
 func (p *cline) ValidateSnapshot(snapshotDir string) error {
-	doc, err := readClineAuthDocument(filepath.Join(snapshotDir, clineAuthFile))
-	if err != nil || doc == nil || (doc.AccessToken == "" && doc.RefreshToken == "") {
-		// Presence is ValidateCredential's check, not this one.
-		return err
+	return p.validateSnapshot(context.Background(), snapshotDir)
+}
+
+func (p *cline) ValidateSavedSnapshot(ctx context.Context, update SnapshotUpdate) error {
+	return update(ctx, p.validateSnapshot)
+}
+
+func (p *cline) validateSnapshot(ctx context.Context, snapshotDir string) error {
+	_, err := clineSnapshotAccess(ctx, snapshotDir, true)
+	if errors.Is(err, ErrClineReauth) {
+		return anyerr.Newf(
+			"The saved Cline login was rejected. Sign in again to repair it.",
+			"AUTH_REQUIRED",
+			anyerr.WithExitCode(anyerr.AuthRequired),
+			anyerr.WithSuggestions("anypick add account cline --new --name <name>"))
+	}
+	return err
+}
+
+func clineSnapshotAccess(ctx context.Context, dir string, validate bool) (string, error) {
+	path := filepath.Join(dir, clineAuthFile)
+	doc, err := readClineAuthDocument(path)
+	if err != nil {
+		return "", err
+	}
+	if doc == nil {
+		if validate {
+			return "", nil
+		}
+		return "", ErrClineReauth
 	}
 	cur := &clineCredentials{
 		Access: doc.AccessToken, Refresh: doc.RefreshToken,
 		ExpiresMs: doc.ExpiresAtMs, AccountID: doc.AccountID, Email: doc.Email,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), clineHTTPTimeout)
+	ctx, cancel := context.WithTimeout(ctx, clineHTTPTimeout)
 	defer cancel()
 	valid, err := clineValidCredentials(ctx, cur)
 	if err != nil {
-		if errors.Is(err, ErrClineReauth) {
-			return anyerr.Newf(
-				"The saved Cline login was rejected. Sign in again to repair it.",
-				"AUTH_REQUIRED",
-				anyerr.WithExitCode(anyerr.AuthRequired),
-				anyerr.WithSuggestions("anypick add account cline --new --name <name>"))
+		if validate && !errors.Is(err, ErrClineReauth) {
+			return "", nil
 		}
-		return nil
+		return "", err
 	}
-	return persistClineRefresh(filepath.Join(snapshotDir, clineAuthFile), doc, cur, valid)
+	if err := persistClineRefresh(path, doc, cur, valid); err != nil {
+		return "", err
+	}
+	return clineBearerToken(cur.Access), nil
 }
 
 // ResolveUpstream points the shared OpenAI-compatible loopback proxy at the
 // Cline gateway. The gateway speaks OpenAI Chat Completions under a versioned
 // base, so the inbound /v1/… path must never reach it verbatim.
 func (p *cline) ResolveUpstream(snapshotDir string) (*proxy.Upstream, error) {
+	return p.ResolveSavedUpstream(snapshotDir, nil)
+}
+
+func (p *cline) ResolveSavedUpstream(snapshotDir string, update SnapshotUpdate) (*proxy.Upstream, error) {
 	doc, err := readClineAuthDocument(filepath.Join(snapshotDir, clineAuthFile))
 	if err != nil {
 		return nil, err
@@ -465,25 +494,14 @@ func (p *cline) ResolveUpstream(snapshotDir string) (*proxy.Upstream, error) {
 			anyerr.WithSuggestions("anypick add account cline --new --name <name>"),
 		)
 	}
-	cur := &clineCredentials{
-		Access: doc.AccessToken, Refresh: doc.RefreshToken,
-		ExpiresMs: doc.ExpiresAtMs, AccountID: doc.AccountID, Email: doc.Email,
-	}
 	up := &proxy.Upstream{
 		BaseURL:         u,
 		Auth:            doc.AccessToken,
 		AuthHeader:      "Authorization",
 		AuthValuePrefix: "Bearer ",
-		AuthProvider: func(ctx context.Context) (string, error) {
-			valid, err := clineValidCredentials(ctx, cur)
-			if err != nil {
-				return "", err
-			}
-			if err := persistClineRefresh(filepath.Join(snapshotDir, clineAuthFile), doc, cur, valid); err != nil {
-				return "", err
-			}
-			return clineBearerToken(cur.Access), nil
-		},
+		AuthProvider: snapshotAuthProvider(snapshotDir, update, func(ctx context.Context, dir string) (string, error) {
+			return clineSnapshotAccess(ctx, dir, false)
+		}),
 		TranslateAnthropic: true,
 		// The gateway serves chat under …/api/v1/chat/completions: the
 		// inbound /v1/… path must never reach the vendor verbatim.

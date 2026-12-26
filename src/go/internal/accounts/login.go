@@ -33,6 +33,10 @@ type LoginResult struct {
 	BackedUpTo *string              `json:"backedUpTo,omitempty"`
 }
 
+type savedLoginMatcher interface {
+	SameSavedLogin(savedDir, stagedDir string) (bool, error)
+}
+
 // LoginOptions carries the caller-supplied naming and method choice.
 type LoginOptions struct {
 	MethodID string
@@ -45,6 +49,7 @@ type LoginOptions struct {
 	// A profile that already owns the account leaves it false so a refresh
 	// can replace that profile's own snapshot.
 	RefuseDistinctOverwrite bool
+	RefreshExisting         bool
 }
 
 // LoginMethods lists a provider's browser sign-in methods, filtered by source
@@ -187,12 +192,39 @@ func (s *Service) loginLocked(ctx context.Context, providerID string, opts Login
 			"PROVIDER_LOGIN_METHOD_UNKNOWN")
 	}
 
+	var refreshTarget *store.Account
+	var refreshMatcher savedLoginMatcher
+	if opts.RefreshExisting {
+		var supported bool
+		refreshMatcher, supported = pv.(savedLoginMatcher)
+		if !supported {
+			return LoginResult{}, anyerr.Newf("This provider cannot verify a saved login refresh.", "PROVIDER_LOGIN_UNSUPPORTED")
+		}
+		name, err := slug.AccountName(opts.Name)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		refreshTarget, err = s.Get(ctx, providerID, name)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if refreshTarget == nil {
+			return LoginResult{}, anyerr.Newf("The account to refresh is no longer available.", "ACCOUNT_NOT_FOUND")
+		}
+	}
 	checkpoint, err := s.CheckpointLiveAuth(ctx, providerID, false)
 	if err != nil {
 		return LoginResult{}, err
 	}
 	var backedUpTo *string
 	defer func() { _ = s.DiscardLiveAuthCheckpoint(checkpoint) }()
+	refreshWasLive := false
+	if refreshTarget != nil && checkpoint.HadLiveAuth {
+		refreshWasLive, err = refreshMatcher.SameSavedLogin(refreshTarget.SnapshotDir, checkpoint.Directory)
+		if err != nil {
+			return LoginResult{}, err
+		}
+	}
 
 	// preservedEnv is the live dotenv taken before the clear. An empty
 	// checkpoint rolls back through ClearLive, which strips API-key and
@@ -252,7 +284,7 @@ func (s *Service) loginLocked(ctx context.Context, providerID string, opts Login
 		return nil
 	}
 
-	if checkpoint.HadLiveAuth {
+	if checkpoint.HadLiveAuth && refreshTarget == nil {
 		stashName, stashErr := s.stashBackupTarget(ctx, pv)
 		if stashErr == nil {
 			_, stashErr = s.saveLocked(ctx, pv, stashName, nil)
@@ -302,13 +334,19 @@ func (s *Service) loginLocked(ctx context.Context, providerID string, opts Login
 		return rollback(cerr)
 	}
 
-	accountName, err := s.resolveCurrentSaveName(ctx, pv, opts.Name, live)
-	if err != nil {
-		return rollback(err)
-	}
-	accountName, err = s.avoidClobberingStash(ctx, pv, accountName, backedUpTo, live, source)
-	if err != nil {
-		return rollback(err)
+	var accountName string
+	if refreshTarget != nil {
+		accountName = refreshTarget.Meta.Name
+
+	} else {
+		accountName, err = s.resolveCurrentSaveName(ctx, pv, opts.Name, live)
+		if err != nil {
+			return rollback(err)
+		}
+		accountName, err = s.avoidClobberingStash(ctx, pv, accountName, backedUpTo, live, source)
+		if err != nil {
+			return rollback(err)
+		}
 	}
 	if opts.RefuseDistinctOverwrite {
 		if err := s.refuseDistinctOverwrite(ctx, pv, accountName, live); err != nil {
@@ -329,7 +367,12 @@ func (s *Service) loginLocked(ctx context.Context, providerID string, opts Login
 		overwritten = previous
 		overwrittenSnap = dir
 	}
-	meta, err := s.saveLockedWithLabelSource(ctx, pv, accountName, opts.Label, source)
+	var meta store.Meta
+	if refreshTarget != nil {
+		meta, err = s.saveLockedSource(ctx, pv, accountName, refreshTarget, source, saveBrowserRefresh)
+	} else {
+		meta, err = s.saveLockedWithLabelSource(ctx, pv, accountName, opts.Label, source)
+	}
 	if err != nil {
 		return rollback(err)
 	}
@@ -344,11 +387,18 @@ func (s *Service) loginLocked(ctx context.Context, providerID string, opts Login
 	if cerr := commitBarrier(); cerr != nil {
 		return rollback(cerr)
 	}
+	if refreshTarget != nil && !refreshWasLive {
+		if err := s.RestoreLiveAuthCheckpoint(context.WithoutCancel(ctx), checkpoint); err != nil {
+			return rollback(err)
+		}
+	}
 	if err := restorePreserved(); err != nil {
 		return rollback(err)
 	}
-	if err := s.Store.SetActiveContext(ctx, providerID, meta.Name); err != nil {
-		return rollback(err)
+	if refreshTarget == nil || refreshWasLive {
+		if err := s.Store.SetActiveContext(ctx, providerID, meta.Name); err != nil {
+			return rollback(err)
+		}
 	}
 	return LoginResult{Provider: providerID, Account: meta, Method: method, BackedUpTo: backedUpTo}, nil
 }
@@ -599,7 +649,7 @@ func (s *Service) saveLockedWithLabelSource(ctx context.Context, pv provider.Pro
 	if err != nil {
 		return store.Meta{}, err
 	}
-	meta, err := s.saveLockedSource(ctx, pv, accountName, existing, source)
+	meta, err := s.saveLockedSource(ctx, pv, accountName, existing, source, saveSnapshot)
 	if err != nil {
 		return store.Meta{}, err
 	}

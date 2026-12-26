@@ -127,7 +127,12 @@ extension ProductionDesignModel {
       modelUnavailableReason: config?.unavailableReason,
       usageWindows: usageWindows,
       usageRemaining: usageWindows.first.map { "\($0.remainingPercent)% remaining" },
-      attentionMessage: routeStatus == "attention" ? route?.attentionReason : nil
+      usageLastReadingAt: store.usage(for: clientID)?.lastReadingAtMs.map {
+        Date(timeIntervalSince1970: Double($0) / 1000)
+      },
+      attentionMessage: routeStatus == "attention" ? route?.attentionReason : nil,
+      hasNativeLogin: routeStatus == "native" || provider?.livePresent == true,
+      nativeLoginIdentity: nativeIdentity
     )
   }
 

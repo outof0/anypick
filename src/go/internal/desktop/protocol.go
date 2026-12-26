@@ -105,6 +105,7 @@ type Mutate struct {
 	ProviderID   string `json:"providerId"`
 	SourceID     string `json:"sourceId"`
 	MethodID     string `json:"methodId"`
+	RefreshLogin bool   `json:"refreshLogin,omitempty"`
 	Label        string `json:"label"`
 	Endpoint     string `json:"endpoint"`
 	APIKey       string `json:"apiKey"`

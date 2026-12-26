@@ -319,7 +319,8 @@ struct MenuBarUseWithSheet: View {
   }
 
   private func headerDetail(for app: DesignApp) -> String {
-    let current = app.routeOptions.first { $0.id == app.selectedRouteID }?.name ?? model.localized("desktop.app_detail.not_selected")
+    let current = app.routeOptions.first { $0.id == app.selectedRouteID }?.name
+      ?? (app.hasNativeLogin ? app.detail : model.localized("desktop.app_detail.not_selected"))
     return model.localized("desktop.menu_bar.current_saved_accounts", replacing: ["current": current, "count": String(accountRoutes.count)])
   }
 

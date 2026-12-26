@@ -4,6 +4,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -206,6 +207,29 @@ type LiveMatcher interface {
 	SnapshotMatchesLive(srcDir string) (match bool, known bool, err error)
 }
 
+func sameNonempty(a, b string) bool { return a != "" && a == b }
+
+func sameJWTPrincipal(a, b string) bool {
+	left, right := jwtClaims(a), jwtClaims(b)
+	return sameNonempty(stringClaim(left, "iss"), stringClaim(right, "iss")) &&
+		sameNonempty(stringClaim(left, "sub"), stringClaim(right, "sub"))
+}
+
+// A whole native credential store can contain several independent logins.
+// Every entry must match before it is safe to refresh the saved copy.
+func sameAuthEntries(a, b map[string]json.RawMessage, match func(map[string]json.RawMessage, map[string]json.RawMessage) bool) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	for key, raw := range a {
+		var left, right map[string]json.RawMessage
+		if json.Unmarshal(raw, &left) != nil || json.Unmarshal(b[key], &right) != nil || !match(left, right) {
+			return false
+		}
+	}
+	return true
+}
+
 // SnapshotValidator optionally rejects a saved snapshot whose credential is
 // detectably stale. It runs in activation's ValidateCredential step, before
 // anything mutates, so a dead login fails fast instead of serving 401s.
@@ -213,6 +237,41 @@ type LiveMatcher interface {
 // transport errors and fail closed only on a definitive server rejection.
 type SnapshotValidator interface {
 	ValidateSnapshot(snapshotDir string) error
+}
+
+// SnapshotUpdate runs a provider operation against the latest saved files
+// and commits its changes under the coordinator. A provider must not change
+// the materialized read cache when an update is available.
+type SnapshotUpdate func(context.Context, func(context.Context, string) error) error
+
+func snapshotAuthProvider(dir string, update SnapshotUpdate, read func(context.Context, string) (string, error)) func(context.Context) (string, error) {
+	if update == nil {
+		return func(ctx context.Context) (string, error) { return read(ctx, dir) }
+	}
+	return func(ctx context.Context) (string, error) {
+		var token string
+		err := update(ctx, func(c context.Context, staged string) error {
+			var err error
+			token, err = read(c, staged)
+			return err
+		})
+		if err != nil {
+			return "", err
+		}
+		return token, nil
+	}
+}
+
+// SnapshotRefreshValidator validates a saved grant that may rotate during
+// validation. The new grant must be durable before activation advances.
+type SnapshotRefreshValidator interface {
+	ValidateSavedSnapshot(context.Context, SnapshotUpdate) error
+}
+
+// SavedRestorePreparer renews a saved credential when the native client
+// needs a fresh access token at restore time.
+type SavedRestorePreparer interface {
+	PrepareSavedRestore(context.Context, string, SnapshotUpdate) error
 }
 
 // Provenance is presentation data ('official' | 'community'), not policy.

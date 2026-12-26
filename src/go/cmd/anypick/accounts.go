@@ -200,8 +200,8 @@ func cmdAccountRefresh(ctx context.Context, a *appView, args []string) int {
 		return usageError("usage: anypick account refresh [<provider>] --all (not both --all and an account name)")
 	}
 	var results []accountRefreshResult
-	refreshOne := func(providerID, name string) accountRefreshResult {
-		meta, err := a.Accounts.RefreshSnapshot(ctx, providerID, name)
+	refreshOne := func(providerID, name string, refresh func(context.Context, string, string) (store.Meta, error)) accountRefreshResult {
+		meta, err := refresh(ctx, providerID, name)
 		if err != nil {
 			row := accountRefreshResult{Provider: providerID, Name: name, Status: "error: " + err.Error()}
 			var ae *anyerr.Error
@@ -212,15 +212,18 @@ func cmdAccountRefresh(ctx context.Context, a *appView, args []string) int {
 		}
 		return accountRefreshResult{Provider: providerID, Name: meta.Name, Status: "refreshed"}
 	}
+	refreshMatching := func(providerID, name string) accountRefreshResult {
+		return refreshOne(providerID, name, a.Accounts.RefreshMatchingSnapshot)
+	}
 	switch fs.NArg() {
 	case 2:
-		results = append(results, refreshOne(fs.Arg(0), fs.Arg(1)))
+		results = append(results, refreshOne(fs.Arg(0), fs.Arg(1), a.Accounts.RefreshSnapshot))
 	case 1:
 		// A provider alone filters: the documented usage says
 		// `[<provider> [<name>]]`, and silently refreshing every provider when
 		// one was named is the kind of surprise this CLI refuses elsewhere.
 		providerID := fs.Arg(0)
-		rows, lerr := refreshProviderAccounts(ctx, a, providerID, refreshOne)
+		rows, lerr := refreshProviderAccounts(ctx, a, providerID, refreshMatching)
 		if lerr != nil {
 			return reportErr(anyerr.Wrapf(lerr, "list "+providerID, "ACCOUNT_LIST_FAILED"))
 		}
@@ -229,7 +232,7 @@ func cmdAccountRefresh(ctx context.Context, a *appView, args []string) int {
 		for _, providerID := range a.Providers.IDs() {
 			// A provider whose list fails is skipped, not fatal: a bulk
 			// inventory should still refresh the ones it can read.
-			rows, lerr := refreshProviderAccounts(ctx, a, providerID, refreshOne)
+			rows, lerr := refreshProviderAccounts(ctx, a, providerID, refreshMatching)
 			if lerr == nil {
 				results = append(results, rows...)
 			}

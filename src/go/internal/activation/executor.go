@@ -316,6 +316,11 @@ func validateSnapshotCredential(ctx context.Context, plan *Plan, deps *Deps) err
 	if err != nil || pv == nil {
 		return nil
 	}
+	if validator, ok := pv.(provider.SnapshotRefreshValidator); ok {
+		return validator.ValidateSavedSnapshot(ctx, func(c context.Context, edit func(context.Context, string) error) error {
+			return deps.Accounts.Svc.Store.UpdateSnapshot(c, ref.Provider, ref.Name, edit)
+		})
+	}
 	validator, ok := pv.(provider.SnapshotValidator)
 	if !ok {
 		return nil

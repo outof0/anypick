@@ -25,6 +25,53 @@ func meta(provider, name string) Meta {
 	return Meta{Name: name, Provider: provider, CreatedAt: nowISO(), UpdatedAt: nowISO()}
 }
 
+func TestUpdateSnapshotRetriesCommitWithoutRepeatingTheRefresh(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	draft, _, err := s.PrepareSnapshot("grok", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draft, "auth.json"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := meta("grok", "work")
+	m.Label = "Display name"
+	if err := s.WriteMetaContext(ctx, m, draft); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`CREATE TRIGGER reject_refresh BEFORE DELETE ON account_snapshot_files
+		BEGIN SELECT RAISE(ABORT,'test write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	exchanges := 0
+	editor := func(_ context.Context, dir string) error {
+		path := filepath.Join(dir, "auth.json")
+		raw, err := os.ReadFile(path)
+		if err != nil || string(raw) == "new" {
+			return err
+		}
+		exchanges++
+		return os.WriteFile(path, []byte("new"), 0o600)
+	}
+	if err := s.UpdateSnapshot(ctx, "grok", "work", editor); err == nil {
+		t.Fatal("expected the first snapshot commit to fail")
+	}
+	if _, err := s.DB.Exec(`DROP TRIGGER reject_refresh`); err != nil {
+		t.Fatal(err)
+	}
+	// A native restore/export reads through Require without invoking the
+	// proxy's refresh callback again.
+	a, err := s.Require(ctx, "grok", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(a.SnapshotDir, "auth.json"))
+	if err != nil || string(content) != "new" || a.Meta.Label != m.Label || exchanges != 1 {
+		t.Fatalf("retry did not keep the refreshed grant (exchanges: %d, read: %v)", exchanges, err)
+	}
+}
+
 // INVARIANT #4: writeMeta is the atomic commit point. A failed ingest must
 // leave the previous snapshot rows + metadata exactly as they were.
 func TestWriteMetaAtomicCommit(t *testing.T) {

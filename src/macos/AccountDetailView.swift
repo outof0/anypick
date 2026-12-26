@@ -5,8 +5,6 @@ struct AccountDetailView: View {
   let accountID: String
   @State private var editing = false
   @State private var confirmation: DesignConfirmation?
-  @State private var removalRequested = false
-  @Environment(\.dismiss) private var dismiss
 
   private var account: DesignAccount? { model.accounts.first { $0.id == accountID } }
   private var usageWindows: [DesignUsageWindow] {
@@ -156,16 +154,6 @@ struct AccountDetailView: View {
       EditAccountSheet(model: model, accountID: accountID)
     }
     .designConfirmation($confirmation, model: model)
-    .onChange(of: model.accounts) { _, accounts in
-      if removalRequested, !accounts.contains(where: { $0.id == accountID }) {
-        dismiss()
-      }
-    }
-    .onChange(of: model.isBusy) { wasBusy, busy in
-      if removalRequested, wasBusy, !busy, account != nil {
-        removalRequested = false
-      }
-    }
   }
 
   private func quotaSource(_ account: DesignAccount) -> Text {
@@ -225,7 +213,6 @@ struct AccountDetailView: View {
       title: account.map { model.localized("desktop.account_detail.remove_title", replacing: ["name": $0.name]) } ?? model.localized("desktop.account_detail.remove_account_title"),
       message: removalMessage,
       action: .confirm(model.localized("desktop.common.remove")) {
-        removalRequested = true
         model.removeAccount(id: accountID)
       }
     )

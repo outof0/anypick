@@ -140,6 +140,26 @@ func TestAccountRefreshDoesNotCollapseDistinctAccounts(t *testing.T) {
 		t.Fatalf("grok/two status = %q, want the duplicate refusal naming grok/one", status["two"])
 	}
 
+	writeLive("unsaved@grok.xai")
+	captureBoth(t, func() { code = run([]string{"account", "refresh", "grok", "--all", "--json"}) })
+	if code != int(anyerr.Success) {
+		t.Fatalf("bulk refresh exit = %d", code)
+	}
+	a, closeFn, err = appReadyForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFn()
+	for _, name := range []string{"one", "two"} {
+		saved, err := a.Accounts.Get(ctx, "grok", name)
+		if err != nil || saved == nil {
+			t.Fatalf("could not read grok/%s: %v", name, err)
+		}
+		if saved.Meta.Identity != name+"@grok.xai" {
+			t.Errorf("bulk refresh replaced grok/%s with an unsaved login", name)
+		}
+	}
+
 	a2, closeFn2, err := appReadyForTest()
 	if err != nil {
 		t.Fatal(err)
@@ -211,8 +231,8 @@ func TestAccountRefreshJSONKeepsSuggestions(t *testing.T) {
 		t.Fatalf("status dropped the alias: %q", rows[0].Status)
 	}
 	joined := strings.Join(rows[0].Suggestions, "\n")
-	if !strings.Contains(joined, "Use grok/one; AnyPick keeps one account per login.") ||
-		!strings.Contains(joined, "anypick account remove grok/one") {
+	if !strings.Contains(joined, "Sign in to the account you want to refresh") ||
+		strings.Contains(joined, "anypick account remove") {
 		t.Fatalf("suggestions = %#v", rows[0].Suggestions)
 	}
 	if strings.Contains(lastStdout, "one@grok.xai") || strings.Contains(lastStdout, `"sess"`) {

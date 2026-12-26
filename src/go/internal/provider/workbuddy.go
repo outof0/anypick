@@ -375,6 +375,10 @@ func (p *workbuddy) ValidateSnapshot(snapshotDir string) error {
 	return nil
 }
 
+func (p *workbuddy) PreflightRestore(snapshotDir string) error {
+	return p.ValidateSnapshot(snapshotDir)
+}
+
 // ResolveUpstream points the shared OpenAI-compatible loopback proxy at the
 // WorkBuddy/CodeBuddy chat endpoint. The host comes from the credential or the
 // installed product, never from a package default: a token issued by

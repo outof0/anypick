@@ -59,6 +59,18 @@ func (s *Service) useUnlocked(ctx context.Context, pv provider.Provider, account
 			return SwitchResult{}, err
 		}
 	}
+	if preparer, ok := pv.(provider.SavedRestorePreparer); ok && target.Meta.CredentialKind != "proxy-only" {
+		err := preparer.PrepareSavedRestore(ctx, target.SnapshotDir, func(c context.Context, edit func(context.Context, string) error) error {
+			return s.Store.UpdateSnapshot(c, pv.ID(), accountName, edit)
+		})
+		if err != nil {
+			return SwitchResult{}, err
+		}
+		target, err = s.Store.Require(ctx, pv.ID(), accountName)
+		if err != nil {
+			return SwitchResult{}, err
+		}
+	}
 
 	checkpoint, err := s.CheckpointLiveAuth(ctx, pv.ID(), false)
 	if err != nil {
@@ -251,10 +263,10 @@ func (s *Service) refreshPreviousSnapshot(ctx context.Context, pv provider.Provi
 	if getErr != nil || previousMeta == nil || previousMeta.Meta.CredentialKind == "proxy-only" {
 		return ""
 	}
-	// A known different login must not replace the snapshot we are leaving.
-	// writeMeta deletes that account's previous files in the same commit
-	// (ADR 0004). Token rotation of the same identity still refreshes.
-	if !liveRefreshAllowed(pv, previousMeta.SnapshotDir, previousMeta.Meta.Identity, live) {
+	// Prefer comparing the bytes we will commit. Providers without a staged
+	// comparison still check the live login before backing it up.
+	if _, verifiesStaged := pv.(savedLoginMatcher); !verifiesStaged &&
+		!liveRefreshAllowed(pv, previousMeta.SnapshotDir, previousMeta.Meta.Identity, live) {
 		return ""
 	}
 	refreshed, saveErr := s.saveLiveIntoExistingAccount(ctx, pv, previous)
@@ -282,6 +294,10 @@ func liveRefreshAllowed(pv provider.Provider, snapshotDir, savedIdentity string,
 	return provider.AccountScopedIdentity(live.Identity) && identitiesEqual(savedIdentity, live.Identity)
 }
 
+type savedLoginFreshness interface {
+	SavedLoginIsNewer(savedDir, stagedDir string) (bool, error)
+}
+
 // saveLiveIntoExistingAccount persists the current live login into an already
 // saved account snapshot (refresh before switching away from it).
 func (s *Service) saveLiveIntoExistingAccount(ctx context.Context, pv provider.Provider, name string) (string, error) {
@@ -297,10 +313,30 @@ func (s *Service) saveLiveIntoExistingAccount(ctx context.Context, pv provider.P
 	if err != nil {
 		return "", err
 	}
+	defer func() { _ = s.Store.DiscardPreparedSnapshot(snapshotDir) }()
 	info, err := pv.Backup(snapshotDir)
 	if err != nil {
-		_ = s.Store.DiscardPreparedSnapshot(snapshotDir)
 		return "", err
+	}
+	if matcher, ok := pv.(savedLoginMatcher); ok {
+		match, err := matcher.SameSavedLogin(existing.SnapshotDir, snapshotDir)
+		if err != nil {
+			return "", err
+		}
+		if !match {
+			return "", anyerr.Newf("The live login does not match "+pv.ID()+"/"+name+".", "ACCOUNT_LOGIN_MISMATCH")
+		}
+	}
+	if compare, ok := pv.(savedLoginFreshness); ok {
+		newer, err := compare.SavedLoginIsNewer(existing.SnapshotDir, snapshotDir)
+		if err != nil {
+			return "", err
+		}
+		if newer {
+			// A proxy can rotate the saved grant while the native app
+			// still has the old one. Do not restore the spent grant.
+			return "", nil
+		}
 	}
 	meta := existing.Meta
 	meta.UpdatedAt = nowISO()
@@ -308,9 +344,7 @@ func (s *Service) saveLiveIntoExistingAccount(ctx context.Context, pv provider.P
 		meta.Identity = info.Identity
 	}
 	if err := s.Store.WriteMetaContext(ctx, meta, snapshotDir); err != nil {
-		_ = s.Store.DiscardPreparedSnapshot(snapshotDir)
 		return "", err
 	}
-	_ = s.Store.DiscardPreparedSnapshot(snapshotDir)
 	return name, nil
 }

@@ -277,63 +277,84 @@ func codexSnapshotMatchesAuth(file SnapshotFileReader, liveRaw []byte) (bool, bo
 	if json.Unmarshal(liveRaw, &live) != nil || json.Unmarshal(snapRaw, &snap) != nil {
 		return false, true, nil
 	}
-	liveFP, snapFP := codexLoginFingerprint(live), codexLoginFingerprint(snap)
-	if liveFP == "" || snapFP == "" {
-		return false, true, nil
-	}
-	return liveFP == snapFP, true, nil
+	return codexSameLogin(live, snap), true, nil
 }
 
-// codexLoginFingerprint reduces a credential document to the material that
-// identifies the login across token refreshes: the API key itself, or the
-// account id plus the id-token identity for OAuth. Empty means the document
-// names no login.
-func codexLoginFingerprint(data map[string]json.RawMessage) string {
-	oauth := codexOAuthLoginFingerprint(data)
-	mode := strings.ToLower(stringField(data, "auth_mode"))
-	if mode == "chatgpt" || (mode == "" && oauth != "") {
-		return oauth
+func (p *codex) SameSavedLogin(savedDir, stagedDir string) (bool, error) {
+	return sameSnapshotAuth(savedDir, stagedDir, "auth.json", codexSameLogin)
+}
+
+func codexSameLogin(live, snap map[string]json.RawMessage) bool {
+	liveKey := strings.TrimSpace(stringField(live, "OPENAI_API_KEY"))
+	snapKey := strings.TrimSpace(stringField(snap, "OPENAI_API_KEY"))
+	if liveKey != snapKey {
+		return false
 	}
-	if keyRaw, ok := data["OPENAI_API_KEY"]; ok {
-		var key string
-		if json.Unmarshal(keyRaw, &key) == nil && strings.TrimSpace(key) != "" {
-			return "api-key:" + strings.TrimSpace(key)
+	var liveTokens, snapTokens map[string]json.RawMessage
+	_ = json.Unmarshal(live["tokens"], &liveTokens)
+	_ = json.Unmarshal(snap["tokens"], &snapTokens)
+	if len(liveTokens) == 0 && len(snapTokens) == 0 {
+		return liveKey != ""
+	}
+	liveAccess, liveRefresh := stringField(liveTokens, "access_token"), stringField(liveTokens, "refresh_token")
+	snapAccess, snapRefresh := stringField(snapTokens, "access_token"), stringField(snapTokens, "refresh_token")
+	if firstNonEmpty(liveAccess, liveRefresh) == "" || firstNonEmpty(snapAccess, snapRefresh) == "" ||
+		codexOAuthFingerprint(liveTokens) != codexOAuthFingerprint(snapTokens) {
+		return false
+	}
+	email, subject := codexTokenOwner(liveTokens)
+	return email != "" || subject != "" || sameNonempty(liveAccess, snapAccess) || sameNonempty(liveRefresh, snapRefresh)
+}
+
+func sameSnapshotAuth(savedDir, stagedDir, filename string, match func(map[string]json.RawMessage, map[string]json.RawMessage) bool) (bool, error) {
+	var saved, staged map[string]json.RawMessage
+	for _, item := range []struct {
+		dir string
+		out *map[string]json.RawMessage
+	}{{savedDir, &saved}, {stagedDir, &staged}} {
+		raw, err := os.ReadFile(filepath.Join(item.dir, filename))
+		if err != nil {
+			return false, err
+		}
+		if err := json.Unmarshal(raw, item.out); err != nil {
+			return false, err
 		}
 	}
-	return oauth
+	return match(staged, saved), nil
 }
 
 func codexOAuthLoginFingerprint(data map[string]json.RawMessage) string {
-	tokensRaw, ok := data["tokens"]
-	if !ok {
-		return ""
-	}
 	var tokens map[string]json.RawMessage
-	if json.Unmarshal(tokensRaw, &tokens) != nil {
+	if json.Unmarshal(data["tokens"], &tokens) != nil {
 		return ""
 	}
+	return codexOAuthFingerprint(tokens)
+}
+
+func codexOAuthFingerprint(tokens map[string]json.RawMessage) string {
 	var parts []string
 	if acct := stringField(tokens, "account_id"); acct != "" {
 		parts = append(parts, "acct:"+acct)
 	}
-	idClaims := jwtClaims(stringField(tokens, "id_token"))
-	accessClaims := jwtClaims(stringField(tokens, "access_token"))
-	email := firstNonEmpty(
-		stringClaim(idClaims, "email"),
-		stringClaim(accessClaims, "email"),
-		nestedEmail(accessClaims, "https://api.openai.com/profile"),
-		nestedEmail(idClaims, "https://api.openai.com/profile"),
-	)
+	email, sub := codexTokenOwner(tokens)
 	if email != "" {
 		parts = append(parts, "email:"+strings.ToLower(strings.TrimSpace(email)))
 	}
-	if sub := firstNonEmpty(stringClaim(idClaims, "sub"), stringClaim(accessClaims, "sub")); sub != "" {
+	if sub != "" {
 		parts = append(parts, "sub:"+sub)
 	}
 	if len(parts) == 0 {
 		return ""
 	}
 	return strings.Join(parts, "|")
+}
+
+func codexTokenOwner(tokens map[string]json.RawMessage) (email, subject string) {
+	id, access := jwtClaims(stringField(tokens, "id_token")), jwtClaims(stringField(tokens, "access_token"))
+	return firstNonEmpty(
+		stringClaim(id, "email"), stringClaim(access, "email"),
+		nestedEmail(access, "https://api.openai.com/profile"), nestedEmail(id, "https://api.openai.com/profile"),
+	), firstNonEmpty(stringClaim(id, "sub"), stringClaim(access, "sub"))
 }
 
 // codexSnapshotInfo extracts a best-effort display identity the same way

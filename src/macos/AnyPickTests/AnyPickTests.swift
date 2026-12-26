@@ -525,6 +525,21 @@ final class AnyPickTests: XCTestCase {
 
   // MARK: - P1-04 transport
 
+  @MainActor
+  func testNativeLoginWithoutSavedRouteHasNoMissingLoginWarning() {
+    let model = MacOSDesignModel(
+      destination: .apps, phase: .ready, appearance: .system, activityShowsLogs: false,
+      apps: [], accounts: [], proxies: [], activity: [], backups: [])
+    for client in ["claude", "gemini"] {
+      var app = overviewApp(id: client, status: .ready)
+      XCTAssertNotNil(app.issue(using: model))
+      app.hasNativeLogin = true
+      XCTAssertNil(app.issue(using: model))
+      app.status = .attention
+      XCTAssertNotNil(app.issue(using: model))
+    }
+  }
+
   func testTransportNeverDirectWhenUnconfigured() {
     let app = DesignApp(
       id: "claude", name: "Claude Code", detail: "No login chosen", symbol: "s",
