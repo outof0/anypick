@@ -108,9 +108,26 @@ func (p *claude) cachedQuota(ctx context.Context, credential string) (*LiveUsage
 	case err == nil && usage != nil:
 		now = time.Now()
 		usage.FetchedAtMs = now.UnixMilli()
-		p.rememberQuota(key, claudeQuotaReading{usage: usage, until: now.Add(time.Minute)})
+		p.rememberQuota(key, claudeQuotaReading{usage: usage, until: claudeQuotaCacheUntil(now, usage)})
 	}
 	return usage, err
+}
+
+// A window that resets during the normal cache lifetime needs a new reading
+// at the next poll, not a stale percentage from before the reset. Ignore reset
+// instants already passed so a slow provider cannot cause a tight polling loop.
+func claudeQuotaCacheUntil(now time.Time, usage *LiveUsage) time.Time {
+	until := now.Add(time.Minute)
+	for _, window := range usage.Windows {
+		if window.ResetsAtMs == nil {
+			continue
+		}
+		reset := time.UnixMilli(int64(*window.ResetsAtMs))
+		if reset.After(now) && reset.Before(until) {
+			until = reset
+		}
+	}
+	return until
 }
 
 func claudePreviousQuota(usage *LiveUsage, now time.Time) *LiveUsage {

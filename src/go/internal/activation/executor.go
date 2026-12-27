@@ -787,7 +787,13 @@ func startManagedProxy(ctx context.Context, plan *Plan, deps *Deps, actx *activa
 	// proxy serving every enabled member. Undo stops the whole pool when we started
 	// it now.
 	if ref.Kind == refs.KindAccountPool {
-		started, err := deps.Proxy.StartPoolProxy(ctx, ref.Provider)
+		start := deps.Proxy.StartPoolProxy
+		if owner, ok := deps.Proxy.(interface {
+			EnsurePoolProxy(context.Context, string) (*proxy.StartResult, error)
+		}); ok {
+			start = owner.EnsurePoolProxy
+		}
+		started, err := start(ctx, ref.Provider)
 		if err != nil {
 			return err
 		}

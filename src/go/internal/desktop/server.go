@@ -640,7 +640,7 @@ func (s *Server) rehydrateManagedBindings(ctx context.Context) error {
 // their credential homes stay on disk. The desktop service starts with
 // SkipMaintenance (a detached helper may hold the parent's mutation locks),
 // so this is the only sweep that runs here. It must not delete the home.
-func (s *Server) rehydrateCodexProfiles(ctx context.Context) error {
+func (s *Server) rehydrateCodexProfiles(ctx context.Context, sources ...refs.Ref) error {
 	if s.Deps.Activation == nil || s.Deps.Activation.ClientProfiles == nil {
 		return nil
 	}
@@ -662,6 +662,16 @@ func (s *Server) rehydrateCodexProfiles(ctx context.Context) error {
 			// Codex's own account is direct by default. Other account providers
 			// route through a managed proxy when paired with the Codex client.
 			ok = source.Provider != "codex" || named.Spec.TransportPolicy == "proxy"
+		}
+		if len(sources) > 0 {
+			matched := false
+			for _, requested := range sources {
+				if refs.SerializeRef(source) == refs.SerializeRef(requested) {
+					matched = true
+					break
+				}
+			}
+			ok = ok && matched
 		}
 		if ok {
 			managed = append(managed, named)

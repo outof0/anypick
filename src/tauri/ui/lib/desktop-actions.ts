@@ -451,3 +451,7 @@ export const SETTING_ROWS = [
   { key: 'startEnabledProxies', operation: 'setting-auto-start-proxies', label: 'Start Enabled Proxies at Launch' },
   { key: 'quotaGuardEnabled', operation: 'setting-quota-guard', label: 'Skip Accounts That Reach Their Usage Limit' },
 ] as const;
+
+export function configureAccountPool(providerId: string, enabled: boolean, strategy: string, members: string[]): DesktopAction {
+  return { operation: 'pool-configure', extra: { providerId, enabled, strategy, sourceIds: members } };
+}

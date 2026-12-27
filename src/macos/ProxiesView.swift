@@ -5,6 +5,7 @@ struct ProxiesView: View {
   @ObservedObject var model: MacOSDesignModel
   @State private var confirmation: DesignConfirmation?
   @State private var searchQuery = ""
+  @State private var editingPool: AccountPoolSnapshot?
   @State private var startAllInProgress = false
   @State private var startAllTitle = "Start All Proxies"
 
@@ -31,7 +32,7 @@ struct ProxiesView: View {
       // card-sized hero — a grouped Form paints each Section as an inset
       // group, so the system empty state grew a container it was never meant
       // to have.
-      if model.proxies.isEmpty {
+      if model.proxies.isEmpty && model.accountPools.isEmpty {
         DesignEmptyState(
           title: model.localized("desktop.proxies.no_account_proxies"),
           message: model.localized("desktop.proxies.no_proxies_detail"),
@@ -39,7 +40,7 @@ struct ProxiesView: View {
           actionTitle: model.localized("desktop.nav.accounts"),
           action: { model.destination = .accounts }
         )
-      } else if filteredProxies.isEmpty {
+      } else if filteredProxies.isEmpty && model.accountPools.isEmpty {
         DesignEmptyState(
           title: model.localized("desktop.hub.no_results"),
           message: model.localized("desktop.proxies.no_results_detail"),
@@ -56,6 +57,9 @@ struct ProxiesView: View {
         DesignToolbarSearch(text: $searchQuery, prompt: model.localized("desktop.proxies.search"))
           .frame(minWidth: 160, idealWidth: 180, maxWidth: 220)
       }
+    }
+    .sheet(item: $editingPool) { pool in
+      AccountPoolSheet(model: model, pool: pool)
     }
     .designConfirmation($confirmation, model: model)
   }
@@ -92,6 +96,21 @@ struct ProxiesView: View {
   /// The pane's one job: the Proxy Hub shortcut, then one row per account proxy.
   private var inventory: some View {
     DesignGroupedPane(contentIdentifier: "proxies.list", actions: { paneActions }) {
+      if !model.accountPools.isEmpty {
+        Section(model.localized("desktop.pools.title")) {
+          ForEach(model.accountPools) { pool in
+            Button {
+              editingPool = pool
+            } label: {
+              LabeledContent(pool.label + " " + model.localized("desktop.pools.suffix")) {
+                Text(pool.enabled ? model.localized("desktop.pools.count", replacing: ["count": String(pool.members.count)]) + " · " + pool.strategy : model.localized("desktop.pools.off"))
+                  .foregroundStyle(.secondary)
+              }
+            }
+            .buttonStyle(.plain)
+          }
+        }
+      }
       Section {
         NavigationLink(value: DesignRouteID.proxyHub) {
           DesignIdentityRow(

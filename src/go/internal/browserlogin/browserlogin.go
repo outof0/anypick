@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -125,6 +126,17 @@ func errIncomplete() error {
 		anyerr.WithSuggestions("Try Sign In again and finish the provider's browser flow."))
 }
 
+// errNotRunnable reports a launcher the shell could not execute. Exit 126/127
+// is what `env` or `sh` returns for a launcher whose interpreter or loader is
+// missing (an npm script with no node on PATH); folding it into "did not
+// complete" hid exactly that cause from a user who never saw a browser open.
+func errNotRunnable() error {
+	return anyerr.Newf(
+		"The provider login launcher could not run; its interpreter (such as Node.js) was not found.",
+		"PROVIDER_LOGIN_FAILED",
+		anyerr.WithSuggestions("Make sure the provider's command works in a terminal, then try again."))
+}
+
 func errStart() error {
 	return anyerr.Newf(
 		"The provider login launcher could not be started.",
@@ -159,6 +171,7 @@ func Run(ctx context.Context, command Command, home string) error {
 		}
 		filtered = append(filtered, entry)
 	}
+	filtered = withLauncherDirsOnPath(filtered, binary)
 	filtered = append(filtered, "HOME="+home)
 	filtered = append(filtered, platformHomeEnvironment(home)...)
 	for k, v := range command.Env {
@@ -222,7 +235,56 @@ func Run(ctx context.Context, command Command, home string) error {
 	if processWasSignaled(exitErr) {
 		return errInterrupted()
 	}
+	if launcherNotRunnable(exitErr) {
+		return errNotRunnable()
+	}
 	return errIncomplete()
+}
+
+// launcherNotRunnable recognises the POSIX shell convention only; Windows exit
+// codes carry no such meaning, so 126/127 there stay an ordinary failure.
+func launcherNotRunnable(exitErr *exec.ExitError) bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	code := exitErr.ExitCode()
+	return code == 126 || code == 127
+}
+
+// withLauncherDirsOnPath puts the launcher's own directory, and the directory
+// its symlink resolves to, at the front of PATH. A GUI-launched helper inherits
+// launchd's PATH (/usr/bin:/bin:...), and npm-installed launchers such as Codex
+// are `#!/usr/bin/env node` scripts: without their install directory on PATH
+// `env` exits 127, which Run reports as "sign-in did not complete" before any
+// browser opens. Homebrew keeps `node` beside the `codex` symlink and nvm
+// keeps it beside the symlink's target, so those two directories cover both.
+func withLauncherDirsOnPath(env []string, binary string) []string {
+	dirs := []string{filepath.Dir(binary)}
+	if real, err := filepath.EvalSymlinks(binary); err == nil {
+		if dir := filepath.Dir(real); dir != dirs[0] {
+			dirs = append(dirs, dir)
+		}
+	}
+	current := ""
+	out := env[:0:0]
+	for _, entry := range env {
+		if key, value, ok := strings.Cut(entry, "="); ok && isPathKey(key) {
+			current = value
+			continue
+		}
+		out = append(out, entry)
+	}
+	if current != "" {
+		dirs = append(dirs, current)
+	}
+	return append(out, "PATH="+strings.Join(dirs, string(os.PathListSeparator)))
+}
+
+func isPathKey(key string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(key, "PATH")
+	}
+	return key == "PATH"
 }
 
 // awaitExit waits TerminationGrace for the child to exit after SIGTERM; a

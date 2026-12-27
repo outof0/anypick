@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import type { ProxyRow, Snapshot } from '../lib/contract';
+import type { AccountPoolRow, ProxyRow, Snapshot } from '../lib/contract';
 import {
   canRestartProxy,
   disambiguatedProxyNames,
@@ -27,7 +27,7 @@ import {
   RowText,
   StatusLabel,
 } from '../ui/primitives';
-import { mutateAction, proxyBulk, proxyToken } from '../lib/desktop-actions';
+import { configureAccountPool, mutateAction, proxyBulk, proxyToken } from '../lib/desktop-actions';
 
 /**
  * Proxies: the hub on top, then one relay per saved account.
@@ -121,6 +121,15 @@ export function ProxiesPane({
 
   return (
     <Pane title={translate('desktop.nav.proxies', snapshot.settings.language, snapshot.settings.resolvedLanguage)} testId="proxies">
+      {(snapshot.accountPools ?? []).length > 0 ? (
+        <Group title={translate("desktop.pools.title", snapshot.settings.language, snapshot.settings.resolvedLanguage)}>
+          {(snapshot.accountPools ?? []).map((pool) => (
+            <AccountPoolEditor key={pool.providerId} pool={pool} service={service}
+              accounts={snapshot.accounts.filter((account) => account.providerId === pool.providerId)}
+              busy={busy.size > 0} language={snapshot.settings.language} resolvedLanguage={snapshot.settings.resolvedLanguage} />
+          ))}
+        </Group>
+      ) : null}
       {hub ? (
         <Group
           title={translate('desktop.nav.proxy_hub', snapshot.settings.language, snapshot.settings.resolvedLanguage)}
@@ -561,4 +570,52 @@ function useConfirmFocus() {
     };
   }, []);
   return ref;
+}
+
+function AccountPoolEditor({ pool, service, accounts, busy, language, resolvedLanguage }: {
+  pool: AccountPoolRow;
+  language: string;
+  resolvedLanguage: string;
+  service: ServicePort;
+  accounts: Snapshot['accounts'];
+  busy: boolean;
+}) {
+  const t = (key: string) => translate(`desktop.pools.${key}`, language, resolvedLanguage);
+  const [enabled, setEnabled] = useState(pool.enabled);
+  const [strategy, setStrategy] = useState(pool.strategy);
+  const [members, setMembers] = useState(pool.members);
+  const names = new Set(accounts.map((account) => account.name));
+  const missing = members.filter((name) => !names.has(name));
+  return (
+    <details className="p-3">
+      <summary>{pool.label} {t('suffix')} · {pool.enabled ? t('count').replace('{count}', String(pool.members.length)) : t('off')}</summary>
+      <fieldset disabled={busy} className="mt-3 space-y-3">
+        <label className="flex gap-2">
+          <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+          {t('enabled')}
+        </label>
+        <label className="flex gap-2">{t('strategy')}
+          <select value={strategy} onChange={(event) => setStrategy(event.target.value)}>
+            <option value="failover">{t('failover')}</option>
+            <option value="round-robin">{t('round_robin')}</option>
+            <option value="soonest-reset">{t('soonest_reset')}</option>
+          </select>
+        </label>
+        {accounts.map((account) => (
+          <label key={account.name} className="flex gap-2">
+            <input type="checkbox" checked={members.includes(account.name)}
+              onChange={(event) => setMembers((previous) => event.target.checked
+                ? [...previous, account.name] : previous.filter((name) => name !== account.name))} />
+            {account.label}
+          </label>
+        ))}
+        {missing.length > 0 ? <p className="text-secondary">{t('unavailable').replace('{names}', missing.join(', '))}</p> : null}
+        <Button disabled={busy || (enabled && !members.some((name) => names.has(name)))}
+          onClick={() => mutateAction(service, configureAccountPool(pool.providerId, enabled, strategy, members.filter((name) => names.has(name))))}>
+          {t('save')}
+        </Button>
+        <p className="text-secondary">{t('choose_help')}</p>
+      </fieldset>
+    </details>
+  );
 }

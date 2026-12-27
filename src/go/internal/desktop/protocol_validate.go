@@ -133,7 +133,7 @@ var mutationOperations = map[string]bool{
 	"client-reset": true, "codex-profile-save": true, "codex-profile-update": true,
 	"codex-profile-remove": true, "codex-profile-sync": true, "codex-profile-open": true,
 	"codex-profile-terminal": true, "claude-app-profile-open": true, "claude-app-profile-remove": true,
-	"hub-source-toggle": true, "hub-rotation": true,
+	"hub-source-toggle": true, "hub-rotation": true, "pool-configure": true,
 	"proxy-restart-all": true, "proxy-start-all": true, "proxy-stop-all": true, "proxy-token": true,
 	"setting-launch-at-login": true, "setting-auto-start-proxies": true,
 	"setting-show-quota": true, "setting-quota-guard": true,
@@ -259,6 +259,23 @@ func validateMutate(fields map[string]json.RawMessage) error {
 	}
 
 	switch operation {
+	case "pool-configure":
+		var providerID, strategy string
+		var names []string
+		_ = json.Unmarshal(fields["providerId"], &providerID)
+		_ = json.Unmarshal(fields["strategy"], &strategy)
+		if !safeStr(providerID, 64) || !validHubStrategy(strategy) || !hasKey(fields, "enabled") ||
+			json.Unmarshal(fields["sourceIds"], &names) != nil || len(names) > 200 ||
+			!keysSubset(fields, "version", "requestId", "operation", "providerId", "enabled", "strategy", "sourceIds") {
+			return fmt.Errorf("invalid pool configuration")
+		}
+		seen := map[string]bool{}
+		for _, name := range names {
+			if !safeStr(name, 128) || seen[name] {
+				return fmt.Errorf("invalid pool member")
+			}
+			seen[name] = true
+		}
 	case "setting-language":
 		name, selected := "", ""
 		_ = json.Unmarshal(fields["name"], &name)

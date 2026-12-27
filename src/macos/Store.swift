@@ -12,6 +12,7 @@ final class TrayStore: ObservableObject {
   @Published private(set) var actions: [ActionSnapshot] = []
   @Published private(set) var usage: [UsageSnapshot] = []
   @Published private(set) var proxies: [ProxySnapshot] = []
+  @Published private(set) var accountPools: [AccountPoolSnapshot] = []
   @Published private(set) var accounts: [ManagedAccountSnapshot] = []
   @Published private(set) var hubSources: [HubSourceSnapshot] = []
   @Published private(set) var hubConflicts: [HubConflictSnapshot] = []
@@ -621,6 +622,7 @@ final class TrayStore: ObservableObject {
     routes = snapshot.routes
     actions = snapshot.actions
     usage = snapshot.usage
+    accountPools = snapshot.accountPools ?? []
     proxies = snapshot.proxies
     accounts = snapshot.accounts
     hubSources = snapshot.hubSources ?? []

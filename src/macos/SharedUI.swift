@@ -106,16 +106,21 @@ struct DesignQuotaView: View {
         .foregroundStyle(.secondary)
         .frame(width: 42, alignment: .trailing)
 
-      Text(
-        localizedQuotaResetFormatted(
-          using: model,
-          resetsAtMs: window.resetsAtMs,
-          limitWindowSeconds: window.limitWindowSeconds
-        ) ?? ""
-      )
-      .foregroundStyle(.secondary)
-      .lineLimit(1)
-      .frame(width: 72, alignment: .trailing)
+      TimelineView(.periodic(from: .now, by: 60)) { context in
+        Text(
+          localizedQuotaResetFormatted(
+            using: model,
+            resetsAtMs: window.resetsAtMs,
+            limitWindowSeconds: window.limitWindowSeconds,
+            now: context.date
+          ) ?? ""
+        )
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .monospacedDigit()
+        .frame(minWidth: 140, alignment: .trailing)
+      }
     }
     .accessibilityElement(children: .combine)
     .accessibilityLabel(

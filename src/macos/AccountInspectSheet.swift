@@ -102,6 +102,7 @@ struct AccountInspectSheet: View {
         }
       }
     }
+    .onAppear { model.refreshVisibleQuota(accountID: accountID) }
     .sheet(isPresented: $editing) {
       EditAccountSheet(model: model, accountID: accountID)
     }

@@ -175,3 +175,25 @@ func TestClaudeQuotaSharesRecentReadingsAndBacksOffAfter429(t *testing.T) {
 		t.Fatalf("requests = %d, want 3", requests.Load())
 	}
 }
+
+func TestClaudeQuotaCacheExpiresAtUpcomingReset(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	at := func(offset time.Duration) *float64 {
+		ms := float64(now.Add(offset).UnixMilli())
+		return &ms
+	}
+	usage := &LiveUsage{Windows: []UsageWindow{
+		{ResetsAtMs: at(-time.Second)},
+		{},
+		{ResetsAtMs: at(45 * time.Second)},
+		{ResetsAtMs: at(15 * time.Second)},
+		{ResetsAtMs: at(time.Hour)},
+	}}
+	if got := claudeQuotaCacheUntil(now, usage); !got.Equal(now.Add(15 * time.Second)) {
+		t.Fatalf("cache expires at %s; want the first upcoming reset", got)
+	}
+	usage.Windows = usage.Windows[:2]
+	if got := claudeQuotaCacheUntil(now, usage); !got.Equal(now.Add(time.Minute)) {
+		t.Fatalf("cache expires at %s; want normal TTL for already-passed reset", got)
+	}
+}

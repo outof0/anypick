@@ -406,13 +406,15 @@ func quotaResetFormatted(
     return "in \(mins)m"
   }
   if diff < 86400 {
-    let hours = max(1, Int((diff / 3600).rounded()))
-    return "in \(hours)h"
+    let totalMinutes = Int(diff / 60)
+    let hours = totalMinutes / 60
+    let minutes = totalMinutes % 60
+    return minutes == 0 ? "in \(hours)h" : "in \(hours)h \(minutes)m"
   }
   let formatter = DateFormatter()
   let calendar = Calendar.current
   let sameYear = calendar.component(.year, from: targetDate) == calendar.component(.year, from: now)
-  formatter.dateFormat = sameYear ? "MMM d" : "MMM d, yyyy"
+  formatter.dateFormat = sameYear ? "MMM d, HH:mm" : "MMM d, yyyy, HH:mm"
   return formatter.string(from: targetDate)
 }
 
@@ -437,7 +439,10 @@ func quotaFullyRefreshFormatted(resetsAtMs: Double?, now: Date = Date()) -> Stri
   }
   if hours > 0 {
     let hourUnit = hours == 1 ? "hour" : "hours"
-    return "fully refresh in \(hours) \(hourUnit)"
+    let minutes = Int(diff / 60) % 60
+    let minuteUnit = minutes == 1 ? "minute" : "minutes"
+    let remainder = minutes > 0 ? ", \(minutes) \(minuteUnit)" : ""
+    return "fully refresh in \(hours) \(hourUnit)\(remainder)"
   }
   let mins = max(1, Int((diff / 60).rounded()))
   let minUnit = mins == 1 ? "minute" : "minutes"
@@ -527,20 +532,21 @@ func localizedQuotaResetFormatted(
   let targetDate = Date(timeIntervalSince1970: ms / 1000)
   let diff = targetDate.timeIntervalSince(now)
   if diff <= 0 { return model.localized("desktop.quota.reset_soon") }
-  if diff < 3600 {
-    let count = max(1, Int((diff / 60).rounded()))
-    return model.localized("desktop.quota.in_minutes_short", count: count, replacing: ["count": String(count)])
-  }
-  if diff < 86400 {
-    let count = max(1, Int((diff / 3600).rounded()))
-    return model.localized("desktop.quota.in_hours_short", count: count, replacing: ["count": String(count)])
+  let localeID = model.selectedLanguage == "auto" ? model.resolvedLanguage : model.selectedLanguage
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.locale = Locale(identifier: localeID)
+  if let period = limitWindowSeconds, period > 0, period <= 86400 {
+    let duration = DateComponentsFormatter()
+    duration.calendar = calendar
+    duration.allowedUnits = [.hour, .minute]
+    duration.unitsStyle = .abbreviated
+    return duration.string(from: ceil(diff / 60) * 60)
   }
   let formatter = DateFormatter()
-  let localeID = model.selectedLanguage == "auto" ? model.resolvedLanguage : model.selectedLanguage
-  formatter.locale = Locale(identifier: localeID)
-  let calendar = Calendar(identifier: .gregorian)
+  formatter.locale = calendar.locale
   let sameYear = calendar.component(.year, from: targetDate) == calendar.component(.year, from: now)
-  formatter.setLocalizedDateFormatFromTemplate(sameYear ? "MMMd" : "yMMMd")
+  let template = calendar.isDate(targetDate, inSameDayAs: now) ? "HHmm" : sameYear ? "MMMdHHmm" : "yMMMdHHmm"
+  formatter.setLocalizedDateFormatFromTemplate(template)
   return formatter.string(from: targetDate)
 }
 
@@ -565,7 +571,12 @@ func localizedQuotaFullyRefreshFormatted(
   } else if days > 0 {
     duration = model.localized("desktop.quota.days", count: days, replacing: ["count": String(days)])
   } else if hours > 0 {
-    duration = model.localized("desktop.quota.hours", count: hours, replacing: ["count": String(hours)])
+    let hourText = model.localized("desktop.quota.hours", count: hours, replacing: ["count": String(hours)])
+    let minutes = Int(diff / 60) % 60
+    duration = minutes == 0 ? hourText : model.localized("desktop.quota.duration_two", replacing: [
+      "first": hourText,
+      "second": model.localized("desktop.quota.minutes", count: minutes, replacing: ["count": String(minutes)]),
+    ])
   } else {
     let minutes = max(1, Int((diff / 60).rounded()))
     duration = model.localized("desktop.quota.minutes", count: minutes, replacing: ["count": String(minutes)])

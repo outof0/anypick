@@ -390,3 +390,47 @@ func TestStartManagedProxyBranchesUnchanged(t *testing.T) {
 		t.Fatalf("unsupported kind error = %v, want TRANSPORT_UNAVAILABLE", err)
 	}
 }
+
+func TestPoolActivationForTwoClientsKeepsBothCredentialsValid(t *testing.T) {
+	env := newPoolTestEnv(t, "")
+	ctx := context.Background()
+	t.Cleanup(func() { _ = env.Px.StopPoolProxy(ctx, "vendorx") })
+	var tokens []string
+	var endpoint string
+	var instance string
+	for _, clientID := range []string{"claude", "codex"} {
+		plan, err := PlanActivation(ctx, Request{
+			Mode: ModePersistent, Client: clientID,
+			Source: refPtr(refs.AccountPoolRef("vendorx")),
+		}, env.Deps, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := Execute(ctx, plan, env.Deps, ExecuteOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, plan.Transport.ManagedProxy.Token)
+		endpoint = result.ProxyEndpoint
+		state, err := env.Px.RuntimeState(ctx, "vendorx", "a")
+		if err != nil || state == nil {
+			t.Fatal("pool runtime state missing")
+		}
+		if instance != "" && instance != state.InstanceID {
+			t.Fatal("second activation restarted shared pool")
+		}
+		instance = state.InstanceID
+	}
+	for _, token := range tokens {
+		req, _ := http.NewRequest(http.MethodGet, endpoint+"/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		response, err := (&http.Client{Timeout: time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode == http.StatusUnauthorized {
+			t.Fatal("activated client retained a stale pool bearer")
+		}
+	}
+}

@@ -229,6 +229,9 @@ final class AnyPickAppDelegate: NSObject, NSApplicationDelegate {
   @objc private func windowDidBecomeKey(_ notification: Notification) {
     guard let window = notification.object as? NSWindow else { return }
     retainIfMainWindow(window)
+    if isMainWindow(window) || Self.isStatusItemWindow(window) {
+      designModel.refreshVisibleQuota()
+    }
   }
 
   private func retainMainWindows() {

@@ -6,6 +6,10 @@ Conventional Commits by `changelogithub`, are on
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.3.0
+
+Manage provider account pools in the desktop app and choose them when changing a coding app's connection. Refresh quota when opening account details or returning to the app, preserve reset minutes in short-session countdowns, and show local reset times for longer windows. Browser sign-in finds interpreters beside installed CLI launchers, and Claude quota refreshes when a cached window resets.
+
 ## 1.2.5
 
 Preserve saved logins when switching accounts, refreshing snapshots in bulk, or rotating credentials. On macOS, renew a saved Claude Code login through the browser, with an account check before AnyPick replaces the snapshot. Keep the last Claude quota reading during rate limits, and return to the Accounts list when the open account is removed.

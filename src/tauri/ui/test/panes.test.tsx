@@ -612,7 +612,6 @@ describe('Accounts pane', () => {
     );
     await user.click(screen.getByTestId(`accounts.row.${account.id}`));
     expect(screen.getByText('No quota reading yet.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Refresh quota' }));
     expect(bridge.bodies('mutate')[0]).toEqual({
       operation: 'account-refresh-quota',
       providerId: account.providerId,

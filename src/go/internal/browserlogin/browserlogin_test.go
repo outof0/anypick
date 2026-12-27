@@ -89,6 +89,11 @@ func TestRunFailureCodes(t *testing.T) {
 	if codeOf(t, err) != "PROVIDER_LOGIN_FAILED" {
 		t.Fatalf("nonzero exit: %v", err)
 	}
+	notRunnable := fakeLauncher(t, "exit 127")
+	err = Run(context.Background(), Command{Names: []string{notRunnable}}, t.TempDir())
+	if codeOf(t, err) != "PROVIDER_LOGIN_FAILED" || err.Error() == errIncomplete().Error() {
+		t.Fatalf("exit 127 must name the missing interpreter, got %v", err)
+	}
 	interrupted := fakeLauncher(t, "kill -TERM $$")
 	err = Run(context.Background(), Command{Names: []string{interrupted}}, t.TempDir())
 	if codeOf(t, err) != "PROVIDER_LOGIN_FAILED" {
@@ -187,5 +192,39 @@ func TestRunTimeoutForcesKillWhenLauncherIgnoresTerm(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > TerminationGrace+5*time.Second {
 		t.Fatalf("forced termination took too long: %v", elapsed)
+	}
+}
+
+// A launcher installed by npm is `#!/usr/bin/env node`; a GUI-launched helper
+// has no node on PATH, so the child must find its interpreter beside the
+// launcher (Homebrew symlink dir) or beside the symlink target (nvm).
+func TestRunFindsInterpreterBesideLauncher(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interpreter string // "link" = beside the symlink, "target" = beside its target
+	}{{"beside symlink", "link"}, {"beside symlink target", "target"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			linkDir, targetDir := t.TempDir(), t.TempDir()
+			tool := "anypick-fake-node"
+			interpDir := linkDir
+			if tc.interpreter == "target" {
+				interpDir = targetDir
+			}
+			if err := os.WriteFile(filepath.Join(interpDir, tool), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(targetDir, "launcher.js")
+			if err := os.WriteFile(target, []byte("#!/usr/bin/env "+tool+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(linkDir, "launcher")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", "/usr/bin:/bin")
+			if err := Run(context.Background(), Command{Names: []string{link}}, t.TempDir()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+		})
 	}
 }

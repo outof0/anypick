@@ -1191,7 +1191,20 @@ class MacOSDesignModel: ObservableObject {
     showFeedback("\(accounts[index].name) is ready.", kind: .success)
   }
 
+  var accountPools: [AccountPoolSnapshot] {
+    let members = accounts.filter { $0.kind == .saved && $0.providerID == "codex" }.map(\.name)
+    return members.isEmpty ? [] : [
+      AccountPoolSnapshot(providerId: "codex", label: "Codex", enabled: true,
+        strategy: "round-robin", members: members)
+    ]
+  }
+
+  func configureAccountPool(providerID: String, enabled: Bool, strategy: String, members: [String]) {}
+
   func refreshAccountQuota(id: String) {}
+
+  // Production refreshes quota on presentation; the fixture remains deterministic.
+  func refreshVisibleQuota(accountID: String? = nil) {}
 
   /// Refreshes the model catalog for the route selected in Apps. The live
   /// model sends the provider-specific account/gateway request; the fixture

@@ -248,7 +248,10 @@ Account and app details in the macOS and Tauri desktop apps show live usage
 when AnyPick can match it to the provider login. Antigravity groups weekly and
 five-hour windows by model family, such as **Gemini Models** and **Claude and
 GPT models**. Live usage follows browser or CLI sign-in changes on the next
-desktop poll.
+desktop poll. Opening account details or returning to the app also requests a
+fresh reading, with throttling for repeated openings. Short quota windows show
+hours and minutes remaining. Longer windows show the local reset time, with
+the date included when the reset falls on another day.
 
 Open a saved account's details and choose **Refresh quota** to read the quota
 with that account's saved credential. AnyPick keeps the current login in place

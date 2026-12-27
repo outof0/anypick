@@ -353,6 +353,14 @@ export type Preferences = {
 };
 
 /** The full snapshot the engine pushes after a handshake and on every change. */
+export type AccountPoolRow = {
+  providerId: string;
+  label: string;
+  enabled: boolean;
+  strategy: string;
+  members: string[];
+};
+
 export type Snapshot = {
   proxyCount: number;
   revision: number;
@@ -361,6 +369,7 @@ export type Snapshot = {
   clientModelConfigs: ClientModelConfig[];
   usage: UsageSnapshotRow[];
   proxies: ProxyRow[];
+  accountPools?: AccountPoolRow[];
   accounts: AccountRow[];
   hubSources: HubSource[];
   hubConflicts: HubConflict[];

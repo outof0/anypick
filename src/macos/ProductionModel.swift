@@ -23,6 +23,7 @@ final class ProductionDesignModel: MacOSDesignModel {
 
   let store: TrayStore
   private var storeObserver: AnyCancellable?
+  private var quotaRefreshAttempts = [String: Date]()
   private var lastResultId: String?
   private var synchronizeScheduled = false
   var pendingOperations = [String: String]()
@@ -955,6 +956,51 @@ final class ProductionDesignModel: MacOSDesignModel {
       return true
     }
     return false
+  }
+
+  override func refreshVisibleQuota(accountID: String? = nil) {
+    guard showUsage, !isBusy, case .ready = store.serviceState else { return }
+    let account = accountID.flatMap { id in store.accounts.first { $0.id == id } }
+    if accountID != nil && account == nil { return }
+    // The active pointer is not proof that the native client still uses this
+    // login (e.g. the Codex desktop app owns a separate session).
+    let hasLiveReading = account.map { target in
+      store.usage.contains {
+        $0.providerId == target.providerId && $0.account == target.name && !$0.windows.isEmpty
+      }
+    } ?? false
+    let usesLive = account == nil || (account?.active == true && (hasLiveReading || account?.canRefreshQuota != true))
+    let key = usesLive ? "live" : (accountID ?? "live")
+    let now = Date()
+    // Reopening the panel repeatedly must not hammer provider endpoints.
+    quotaRefreshAttempts = quotaRefreshAttempts.filter { now.timeIntervalSince($0.value) < 30 }
+    if quotaRefreshAttempts[key] != nil { return }
+    if usesLive {
+      store.refreshAll()
+    } else if let account, account.canRefreshQuota == true {
+      guard let requestID = store.mutate(
+        operation: "account-refresh-quota",
+        name: account.name,
+        providerId: account.providerId,
+        activityLabel: localized("desktop.account_detail.refresh_quota"),
+        silentFeedback: true
+      ) else { return }
+      pendingOperations[requestID] = "account-auto-refresh-quota"
+    } else {
+      return
+    }
+    quotaRefreshAttempts[key] = now
+  }
+
+  override var accountPools: [AccountPoolSnapshot] { store.accountPools }
+
+  override func configureAccountPool(providerID: String, enabled: Bool, strategy: String, members: [String]) {
+    guard let requestID = store.mutate(
+      operation: "pool-configure", providerId: providerID, enabled: enabled,
+      strategy: strategy, sourceIDs: members, activityLabel: "Saving account pool"
+    ) else { return }
+    pendingOperations[requestID] = "pool-configure"
+    operationResult = nil
   }
 
   override func refreshAccountQuota(id: String) {
@@ -2022,7 +2068,7 @@ final class ProductionDesignModel: MacOSDesignModel {
         // Background creation has no button to answer. Success is the new
         // profile row. A failure still has to be said: the attempt is
         // remembered, so this session will not try that account again.
-        if operation == "codex-profile-auto-sync", result.status == "success" {
+        if (operation == "codex-profile-auto-sync" || operation == "account-auto-refresh-quota"), result.status == "success" {
           suppressResultFeedback = true
         }
         // Account switches are complete when the service returns the action
