@@ -731,6 +731,8 @@ func (s *Server) routeMutation(ctx context.Context, payload json.RawMessage, m M
 		result = s.handleGatewayRefresh(ctx, m)
 	case "hub-source-toggle":
 		result = s.handleHubSourceToggle(ctx, m)
+	case "pool-configure":
+		result = s.mutatePoolConfigure(ctx, m, result)
 	case "hub-rotation":
 		result = s.handleHubRotation(ctx, m)
 	case "proxy-stop-all", "proxy-restart-all":

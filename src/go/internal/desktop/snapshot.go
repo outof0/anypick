@@ -33,6 +33,7 @@ type Snapshot struct {
 	ClientModelConfigs []map[string]any   `json:"clientModelConfigs"`
 	Usage              []UsageSnapshotRow `json:"usage"`
 	Proxies            []ProxyRow         `json:"proxies"`
+	AccountPools       []AccountPoolRow   `json:"accountPools"`
 	Accounts           []AccountRow       `json:"accounts"`
 	HubSources         []map[string]any   `json:"hubSources"`
 	HubConflicts       []map[string]any   `json:"hubConflicts"`
@@ -1061,6 +1062,7 @@ func (s *Server) buildSnapshot(ctx context.Context) (*Snapshot, error) {
 	appIDs := s.managedAppClientIDs()
 	b.crossProviderActions(ctx)
 	b.gatewayActions(ctx)
+	b.poolActions(ctx)
 	b.hubActions(ctx)
 	if err := b.currentRouteActions(ctx, appIDs); err != nil {
 		return nil, err
@@ -1441,6 +1443,9 @@ func routeKindForAccount(
 func (b *snapshotBuilder) routeKindForSource(
 	ctx context.Context, clientID string, source refs.Ref,
 ) string {
+	if source.Kind == refs.KindAccountPool {
+		return "pool"
+	}
 	if source.Kind != refs.KindAccount {
 		return "direct-account"
 	}

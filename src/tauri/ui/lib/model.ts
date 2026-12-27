@@ -249,19 +249,29 @@ export function localizedQuotaResetFormatted(
   }
   const delta = resetsAt - now;
   if (delta <= 0) return translate('desktop.quota.reset_soon', language, resolvedLanguage);
-  if (delta < 60 * 60 * 1000) {
-    const count = Math.max(1, Math.round(delta / 60000));
+  const shortWindow = window.limitWindowSeconds === undefined || window.limitWindowSeconds <= 86400;
+  if (shortWindow && Math.ceil(delta / 60000) < 60) {
+    const count = Math.max(1, Math.ceil(delta / 60000));
     return translatePlural('desktop.quota.in_minutes_short', count, language, resolvedLanguage);
   }
-  if (delta < 24 * 60 * 60 * 1000) {
-    const count = Math.round(delta / 3600000);
-    return translatePlural('desktop.quota.in_hours_short', count, language, resolvedLanguage);
+  if (shortWindow && delta < 24 * 60 * 60 * 1000) {
+    const totalMinutes = Math.ceil(delta / 60000);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return minutes === 0
+      ? translatePlural('desktop.quota.in_hours_short', hours, language, resolvedLanguage)
+      : translate('desktop.quota.in_hours_minutes_short', language, resolvedLanguage)
+          .replace('{hours}', String(hours)).replace('{minutes}', String(minutes));
   }
   const when = new Date(resetsAt);
-  const sameYear = when.getFullYear() === new Date(now).getFullYear();
-  return when.toLocaleDateString(locale, {
-    month: 'short',
-    day: 'numeric',
+  const today = new Date(now);
+  const sameDay = when.toDateString() === today.toDateString();
+  const sameYear = when.getFullYear() === today.getFullYear();
+  return when.toLocaleString(locale, {
+    ...(sameDay ? {} : { month: 'short' as const, day: 'numeric' as const }),
+    hour: '2-digit',
+    hour12: false,
+    minute: '2-digit',
     ...(sameYear ? {} : { year: 'numeric' }),
   });
 }
@@ -361,13 +371,20 @@ export function quotaResetFormatted(window: UsageWindow, now: number = Date.now(
   }
   const delta = resetsAt - now;
   if (delta <= 0) return 'Resets soon';
-  if (delta < 60 * 60 * 1000) return `in ${Math.max(1, Math.round(delta / 60000))}m`;
-  if (delta < 24 * 60 * 60 * 1000) return `in ${Math.round(delta / 3600000)}h`;
+  if (Math.ceil(delta / 60000) < 60) return `in ${Math.max(1, Math.ceil(delta / 60000))}m`;
+  if (delta < 24 * 60 * 60 * 1000) {
+    const totalMinutes = Math.ceil(delta / 60000);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return minutes === 0 ? `in ${hours}h` : `in ${hours}h ${minutes}m`;
+  }
   const when = new Date(resetsAt);
   const sameYear = when.getFullYear() === new Date(now).getFullYear();
-  return when.toLocaleDateString(undefined, {
+  return when.toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
     ...(sameYear ? {} : { year: 'numeric' }),
   });
 }

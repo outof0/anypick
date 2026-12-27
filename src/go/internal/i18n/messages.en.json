@@ -4762,6 +4762,10 @@
     "other": "in {count}h",
     "description": "Original English text: in {count}h"
   },
+  "desktop.quota.in_hours_minutes_short": {
+    "other": "in {hours}h {minutes}m",
+    "description": "Original English text: in {hours}h {minutes}m"
+  },
   "desktop.quota.fully_refresh_soon": {
     "other": "fully refresh soon",
     "description": "Original English text: fully refresh soon"
@@ -5254,5 +5258,57 @@
   "desktop.settings.system_change_failed": {
     "other": "The native host could not complete the system change.",
     "description": "Original English text: The native host could not complete the system change."
+  },
+  "desktop.pools.title": {
+    "other": "Account Pools",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.enabled": {
+    "other": "Enable account pool",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.strategy": {
+    "other": "Strategy",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.failover": {
+    "other": "Failover",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.round_robin": {
+    "other": "Round robin",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.soonest_reset": {
+    "other": "Soonest reset",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.choose_help": {
+    "other": "Choose this pool in an app’s connection settings after saving.",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.accounts": {
+    "other": "Accounts",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.unavailable": {
+    "other": "Unavailable saved members: {names}. Saving removes these entries.",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.save": {
+    "other": "Save Pool",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.off": {
+    "other": "Off",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.count": {
+    "other": "{count} accounts",
+    "description": "Account pool configuration"
+  },
+  "desktop.pools.suffix": {
+    "other": "account pool",
+    "description": "Account pool configuration"
   }
 }

@@ -283,6 +283,29 @@ describe('service port', () => {
 });
 
 describe('quota windows', () => {
+  it('rounds a partial remaining minute up consistently', () => {
+    const now = new Date(2026, 11, 26, 10).getTime();
+    const window = { label: '5h', remainingPercent: 50, limitWindowSeconds: 18000 };
+    expect(quotaResetFormatted({ ...window, resetsAtMs: now + 269 * 60000 + 59000 }, now)).toBe('in 4h 30m');
+    expect(localizedQuotaResetFormatted({ ...window, resetsAtMs: now + 269 * 60000 + 59000 }, 'en', 'en', now)).toBe('in 4h 30m');
+    expect(localizedQuotaResetFormatted({ ...window, resetsAtMs: now + 59 * 60000 + 1000 }, 'en', 'en', now)).toBe('in 1h');
+  });
+
+  it('shows weekly reset clock time today and includes the date tomorrow', () => {
+    const now = new Date(2026, 11, 26, 10).getTime();
+    const today = localizedQuotaResetFormatted(
+      { label: 'Weekly', remainingPercent: 50, limitWindowSeconds: 604800,
+        resetsAtMs: new Date(2026, 11, 26, 14, 37).getTime() },
+      'en', 'en', now);
+    expect(today).toBe('14:37');
+    const tomorrow = localizedQuotaResetFormatted(
+      { label: 'Weekly', remainingPercent: 50, limitWindowSeconds: 604800,
+        resetsAtMs: new Date(2026, 11, 27, 14, 37).getTime() },
+      'en', 'en', now);
+    expect(tomorrow).toContain('Dec 27');
+    expect(tomorrow).toContain('14:37');
+  });
+
   it('preserves model names and matches the provider rather than the account label', () => {
     const windows = [
       { label: '5h', remainingPercent: 54, limitWindowSeconds: 18000 },
@@ -336,6 +359,7 @@ describe('quota windows', () => {
     ).toBe('every day');
     expect(quotaResetFormatted({ label: '', remainingPercent: 10, resetsAtMs: now + 10 * 60 * 1000 }, now)).toBe('in 10m');
     expect(quotaResetFormatted({ label: '', remainingPercent: 10, resetsAtMs: now + 3 * 3600 * 1000 }, now)).toBe('in 3h');
+    expect(quotaResetFormatted({ label: '', remainingPercent: 10, resetsAtMs: now + 150 * 60000 }, now)).toBe('in 2h 30m');
     expect(quotaResetFormatted({ label: '', remainingPercent: 10, resetsAtMs: now - 1000 }, now)).toBe('Resets soon');
   });
 
@@ -364,6 +388,12 @@ describe('quota windows', () => {
         now,
       ),
     ).toBe('trong 2 giờ');
+    expect(
+      localizedQuotaResetFormatted(
+        { label: '', remainingPercent: 10, resetsAtMs: now + 150 * 60000 },
+        'vi', 'vi', now,
+      ),
+    ).toBe('trong 2 giờ 30 phút');
     expect(
       localizedQuotaWindowLabel({ label: 'opaque-window-name', remainingPercent: 10 }, 'vi', 'vi'),
     ).toBe('opaque-window-name');

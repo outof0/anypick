@@ -149,6 +149,7 @@ struct AccountDetailView: View {
         }
       }
     }
+    .onAppear { model.refreshVisibleQuota(accountID: accountID) }
     .navigationTitle(account?.name ?? model.localized("desktop.account_detail.account"))
     .sheet(isPresented: $editing) {
       EditAccountSheet(model: model, accountID: accountID)

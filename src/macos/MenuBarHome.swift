@@ -197,11 +197,13 @@ struct MenuBarAppCard: View {
                   replacing: ["amount": "\(window.remainingPercent)%"])
               )
               .monospacedDigit()
-              if let reset = localizedQuotaResetFormatted(
-                using: model, resetsAtMs: window.resetsAtMs,
-                limitWindowSeconds: window.limitWindowSeconds)
-              {
-                Text(reset).foregroundStyle(.secondary)
+              TimelineView(.periodic(from: .now, by: 60)) { context in
+                if let reset = localizedQuotaResetFormatted(
+                  using: model, resetsAtMs: window.resetsAtMs,
+                  limitWindowSeconds: window.limitWindowSeconds, now: context.date)
+                {
+                  Text(reset).foregroundStyle(.secondary)
+                }
               }
             }
             .font(.caption2)

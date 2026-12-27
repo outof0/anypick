@@ -321,6 +321,35 @@
     }
   },
   {
+    "case": "configureAccountPool: enabled",
+    "kind": "mutate",
+    "payload": {
+      "version": 1,
+      "requestId": "corpus",
+      "operation": "pool-configure",
+      "providerId": "codex",
+      "enabled": true,
+      "strategy": "round-robin",
+      "sourceIds": [
+        "work",
+        "personal"
+      ]
+    }
+  },
+  {
+    "case": "configureAccountPool: disabled",
+    "kind": "mutate",
+    "payload": {
+      "version": 1,
+      "requestId": "corpus",
+      "operation": "pool-configure",
+      "providerId": "codex",
+      "enabled": false,
+      "strategy": "failover",
+      "sourceIds": []
+    }
+  },
+  {
     "case": "testGateway: with key",
     "kind": "mutate",
     "payload": {

@@ -1473,6 +1473,45 @@ final class AnyPickTests: XCTestCase {
     XCTAssertEqual(quotaResetFormatted(resetsAtMs: nil, limitWindowSeconds: 18000), "every 5 hours")
   }
 
+  @MainActor
+  func testLocalizedQuotaResetIncludesDateHoursAndMinutes() {
+    let model = MacOSDesignModel(
+      destination: .accounts, phase: .ready, appearance: .system, activityShowsLogs: false,
+      apps: [], accounts: [], proxies: [], activity: [], backups: [])
+    let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 10))!
+    let intervals: [TimeInterval] = [45 * 60, 2 * 3600 + 17 * 60, 7 * 86400, 370 * 86400]
+    for interval in intervals {
+      let target = now.addingTimeInterval(interval)
+      let formatter = DateFormatter()
+      formatter.locale = Locale(identifier: model.selectedLanguage == "auto" ? model.resolvedLanguage : model.selectedLanguage)
+      let calendar = Calendar(identifier: .gregorian)
+      let sameYear = calendar.component(.year, from: target) == calendar.component(.year, from: now)
+      let template = calendar.isDate(target, inSameDayAs: now) ? "HHmm" : sameYear ? "MMMdHHmm" : "yMMMdHHmm"
+      formatter.setLocalizedDateFormatFromTemplate(template)
+      XCTAssertEqual(
+        localizedQuotaResetFormatted(using: model, resetsAtMs: target.timeIntervalSince1970 * 1000, now: now),
+        formatter.string(from: target))
+    }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = Locale(identifier: model.selectedLanguage == "auto" ? model.resolvedLanguage : model.selectedLanguage)
+    let duration = DateComponentsFormatter()
+    duration.calendar = calendar
+    duration.allowedUnits = [.hour, .minute]
+    duration.unitsStyle = .abbreviated
+    for minutes in [1, 45, 60, 270] {
+      XCTAssertEqual(
+        localizedQuotaResetFormatted(using: model, resetsAtMs: now.addingTimeInterval(Double(minutes * 60)).timeIntervalSince1970 * 1000, limitWindowSeconds: 18000, now: now),
+        duration.string(from: Double(minutes * 60)))
+    }
+    XCTAssertEqual(
+      localizedQuotaResetFormatted(using: model, resetsAtMs: now.addingTimeInterval(2 * 3600 + 17 * 60).timeIntervalSince1970 * 1000, limitWindowSeconds: 604800, now: now),
+      "12:17")
+    XCTAssertNil(localizedQuotaResetFormatted(using: model, resetsAtMs: nil))
+    XCTAssertEqual(
+      localizedQuotaResetFormatted(using: model, resetsAtMs: now.addingTimeInterval(-1).timeIntervalSince1970 * 1000, now: now),
+      model.localized("desktop.quota.reset_soon"))
+  }
+
   func testQuotaFullyRefreshAndGroupUsageWindows() {
     let baseNow = Date(timeIntervalSince1970: 1_700_000_000)
     let resetMs = (baseNow.timeIntervalSince1970 + Double(3 * 86_400 + 19 * 3_600)) * 1000

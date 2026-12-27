@@ -110,6 +110,19 @@ export function App({
     [bridge],
   );
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const lastFocusQuotaRead = useRef(0);
+  const quotaVisible = snapshot?.settings.showQuota === true;
+  useEffect(() => {
+    if (state !== 'connected' || !quotaVisible || busy.size > 0) return;
+    const refreshOnFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusQuotaRead.current < 30000) return;
+      lastFocusQuotaRead.current = now;
+      service.port.refresh();
+    };
+    window.addEventListener('focus', refreshOnFocus);
+    return () => window.removeEventListener('focus', refreshOnFocus);
+  }, [state, quotaVisible, busy.size, service]);
   // Every Add Account command's answer, routed to the sheet rather than to a
   // banner. macOS keeps the detected identity in the sheet's identity card and
   // a failed sign-in in an inline row with the ways back out; a banner over the

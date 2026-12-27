@@ -1041,3 +1041,69 @@ struct CodexProfileSheet: View {
     }
   }
 }
+
+
+struct AccountPoolSheet: View {
+  @ObservedObject var model: MacOSDesignModel
+  let pool: AccountPoolSnapshot
+  @Environment(\.dismiss) private var dismiss
+  @State private var enabled = false
+  @State private var strategy = "failover"
+  @State private var members = Set<String>()
+  @State private var saving = false
+
+  private var accounts: [DesignAccount] {
+    model.accounts.filter { $0.kind == .saved && $0.providerID == pool.providerId }
+  }
+
+  var body: some View {
+    DesignSheetHost(
+      model: model, title: pool.label + " " + model.localized("desktop.pools.suffix"),
+      primaryTitle: model.localized("desktop.common.save"),
+      primaryDisabled: model.isBusy || (enabled && members.isEmpty),
+      onCancel: { dismiss() },
+      onPrimary: {
+        saving = true
+        model.configureAccountPool(
+          providerID: pool.providerId, enabled: enabled, strategy: strategy,
+          members: accounts.filter { members.contains($0.name) }.map(\.name))
+      }
+    ) {
+      Form {
+        Section {
+          Toggle(model.localized("desktop.pools.enabled"), isOn: $enabled)
+          Picker(model.localized("desktop.pools.strategy"), selection: $strategy) {
+            Text(model.localized("desktop.pools.failover")).tag("failover")
+            Text(model.localized("desktop.pools.round_robin")).tag("round-robin")
+            Text(model.localized("desktop.pools.soonest_reset")).tag("soonest-reset")
+          }
+        } footer: {
+          Text(model.localized("desktop.pools.choose_help"))
+        }
+        Section(model.localized("desktop.pools.accounts")) {
+          let missing = pool.members.filter { name in !accounts.contains { $0.name == name } }
+          if !missing.isEmpty {
+            Text(model.localized("desktop.pools.unavailable", replacing: ["names": missing.joined(separator: ", ")]))
+              .foregroundStyle(.secondary)
+          }
+          ForEach(accounts) { account in
+            Toggle(account.name, isOn: Binding(
+              get: { members.contains(account.name) },
+              set: { selected in
+                if selected { members.insert(account.name) }
+                else { members.remove(account.name) }
+              }))
+          }
+        }
+      }
+      .onAppear {
+        enabled = pool.enabled
+        strategy = pool.strategy
+        members = Set(pool.members)
+      }
+      .onChange(of: model.operationResult) { _, result in
+        if saving, result?.operation == "pool-configure", result?.succeeded == true { dismiss() }
+      }
+    }
+  }
+}

@@ -124,6 +124,12 @@ The default is one proxy process per account. A pool puts several accounts of
 one provider behind a single port, so a client sees one endpoint and AnyPick
 handles rotation.
 
+In the desktop app, open **Proxies → Account Pools**, choose a provider, and
+select the accounts and rotation strategy. Enable and save the pool, then open
+the coding app's **Change Connection** sheet and choose its account pool.
+Only clients supported by that provider's pool adapter are offered the route.
+Saving a pool configuration keeps the selected member list explicit.
+
 ```bash
 anypick proxy pool enable gemini -p 4150
 anypick proxy pool member gemini work on

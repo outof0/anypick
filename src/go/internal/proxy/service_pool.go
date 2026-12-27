@@ -19,6 +19,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -32,6 +33,7 @@ import (
 	"github.com/outof0/anypick/go/internal/anyerr"
 	"github.com/outof0/anypick/go/internal/lock"
 	"github.com/outof0/anypick/go/internal/paths"
+	"github.com/outof0/anypick/go/internal/pools"
 	"github.com/outof0/anypick/go/internal/quotacache"
 	"github.com/outof0/anypick/go/internal/refs"
 	"github.com/outof0/anypick/go/internal/store"
@@ -133,6 +135,56 @@ func (s *Service) StartPoolProxy(ctx context.Context, providerID string) (*Start
 		return nil, err
 	}
 	return result, nil
+}
+
+func poolConfigKey(config pools.Pool) string {
+	config.UpdatedAt = ""
+	raw, _ := json.Marshal(config)
+	return string(raw)
+}
+
+// EnsurePoolProxy adopts a verified running pool for client activation.
+// Explicit StartPoolProxy remains a restart, including bearer rotation.
+func (s *Service) EnsurePoolProxy(ctx context.Context, providerID string) (*StartResult, error) {
+	var result *StartResult
+	err := lock.WithMutationLocks(ctx, s.Store.Root, []string{
+		refs.ProviderScope(providerID), poolScope(providerID),
+	}, func(c context.Context) error {
+		pool, err := s.Pools.GetContext(c, providerID)
+		if err != nil {
+			return err
+		}
+		primary := ""
+		if pool != nil && pool.Enabled && pool.Mode == "multi" {
+			for _, member := range pool.Members {
+				if member.Enabled {
+					primary = member.Account
+					break
+				}
+			}
+		}
+		if primary != "" && s.Jobs != nil {
+			state, err := s.Store.ReadProxyState(c, providerID, primary)
+			if err != nil {
+				return err
+			}
+			leases, err := s.Jobs.ListPoolLeasesContext(c, providerID)
+			if err != nil {
+				return err
+			}
+			for _, lease := range leases {
+				if state != nil && state.Token != "" && state.PoolConfig == poolConfigKey(*pool) && lease.InstanceID == state.InstanceID &&
+					lease.Endpoint == state.Endpoint && healthInstance(state.Endpoint) == state.InstanceID {
+					result = &StartResult{Endpoint: state.Endpoint, Token: state.Token,
+						LeaseID: lease.LeaseID, InstanceID: state.InstanceID, Port: portOf(state.Endpoint)}
+					return nil
+				}
+			}
+		}
+		result, err = s.startPoolLocked(c, providerID)
+		return err
+	}, 0)
+	return result, err
 }
 
 func (s *Service) startPoolLocked(ctx context.Context, providerID string) (*StartResult, error) {
@@ -248,7 +300,7 @@ func (s *Service) startPoolLockedWithToken(ctx context.Context, providerID, toke
 	// parent crash leaves a coherent record. State lives under the PRIMARY
 	// account slot.
 	st := store.ProxyRuntimeState{
-		AccountName: primary, Endpoint: endpoint,
+		AccountName: primary, Endpoint: endpoint, PoolConfig: poolConfigKey(*pool),
 		PID: 0, InstanceID: instanceID, StartedAt: nowISO(), Token: poolToken,
 	}
 	if werr := s.Store.WriteProxyStateContext(ctx, providerID, primary, st); werr != nil {

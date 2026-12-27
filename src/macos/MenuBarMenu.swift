@@ -133,6 +133,7 @@ struct MenuBarMenu: View {
     .padding(scene == .firstRun ? 12 : 8)
     .frame(width: 336, alignment: .leading)
     .onAppear {
+      model.refreshVisibleQuota()
       if model.trayScene == .useWith {
         useWithAppID = model.trayUseWithAppID ?? "codex"
       }

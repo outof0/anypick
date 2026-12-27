@@ -65,6 +65,7 @@ struct MainWindow: View {
       FirstRunWelcomeSheet(model: model)
     }
     .onAppear {
+      model.refreshVisibleQuota()
       AnyPickAppDelegate.openMainWindowAction = {
         openWindow(id: "main")
       }

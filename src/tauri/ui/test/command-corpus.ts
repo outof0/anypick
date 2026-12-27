@@ -166,6 +166,8 @@ export const MUTATE_CASES: CorpusCase[] = [
       profile: 'account-123',
     }),
   ),
+  mutate('configureAccountPool', 'enabled', actions.configureAccountPool('codex', true, 'round-robin', ['work', 'personal'])),
+  mutate('configureAccountPool', 'disabled', actions.configureAccountPool('codex', false, 'failover', [])),
   mutate(
     'testGateway',
     'with key',

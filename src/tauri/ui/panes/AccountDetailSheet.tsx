@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { UsageWindow } from '../lib/contract';
 import {
@@ -65,11 +65,34 @@ export function AccountDetailSheet({
   const t = (key: string) => translate(`desktop.account_detail.${key}`, language, resolvedLanguage);
   const tc = (key: string) => translate(`desktop.common.${key}`, language, resolvedLanguage);
   const [confirming, setConfirming] = useState(false);
+  const [quotaNow, setQuotaNow] = useState(Date.now);
+  useEffect(() => {
+    if (!showQuota) return;
+    const timer = setInterval(() => setQuotaNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, [showQuota]);
   const savedAccount = 'active' in account ? account : undefined;
   const savedQuota = usage.length === 0 ? savedAccount?.savedQuota : undefined;
   const usageGroups = groupUsageWindows(savedQuota?.windows ?? usage);
   const checkedAt = savedQuota && new Date(savedQuota.fetchedAtMs);
-  const locale = language === 'auto' ? resolvedLanguage : language;
+  const locale = language === "auto" ? resolvedLanguage : language;
+  const lastAutoRead = useRef<string | null>(null);
+  const savedName = savedAccount?.name;
+  const savedProvider = savedAccount?.providerId;
+  const savedActive = savedAccount?.active;
+  const canRefreshQuota = savedAccount?.canRefreshQuota;
+  useEffect(() => {
+    if (!showQuota || paused || !savedName || !savedProvider) return;
+    const key = `${savedProvider}/${savedName}`;
+    if (lastAutoRead.current === key) return;
+    lastAutoRead.current = key;
+    if (savedActive && (usage.length > 0 || !canRefreshQuota)) {
+      service.refresh();
+    } else if (canRefreshQuota) {
+      const action = refreshSavedQuota(savedProvider, savedName);
+      service.mutate(action.operation, action.extra);
+    }
+  }, [showQuota, paused, savedName, savedProvider, savedActive, canRefreshQuota, usage.length, service]);
 
   return (
     <Dialog
@@ -173,7 +196,7 @@ export function AccountDetailSheet({
                   <RowText title={localizedQuotaWindowLabel(window, language, resolvedLanguage)} />
                   <RowActions>
                     <span className="text-[12px] whitespace-nowrap text-secondary">
-                      {window.remainingPercent}% · {localizedQuotaResetFormatted(window, language, resolvedLanguage)}
+                      {window.remainingPercent}% · {localizedQuotaResetFormatted(window, language, resolvedLanguage, quotaNow)}
                     </span>
                   </RowActions>
                 </Row>

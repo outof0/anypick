@@ -56,6 +56,7 @@ type Account struct {
 // material (PROXY-01): persisted in proxy_state, never surfaced in status
 // output.
 type ProxyRuntimeState struct {
+	PoolConfig    string `json:"poolConfig,omitempty"`
 	AccountName   string `json:"accountName"`
 	Endpoint      string `json:"endpoint"`
 	Compatibility string `json:"compatibility,omitempty"`

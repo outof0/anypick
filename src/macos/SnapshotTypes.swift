@@ -359,6 +359,15 @@ struct DegradedConditionSnapshot: Decodable, Identifiable {
   let detail: String
 }
 
+struct AccountPoolSnapshot: Decodable, Identifiable {
+  var id: String { providerId }
+  let providerId: String
+  let label: String
+  let enabled: Bool
+  let strategy: String
+  let members: [String]
+}
+
 struct TraySnapshot: Decodable {
   let revision: Int
   let proxyCount: Int
@@ -366,6 +375,7 @@ struct TraySnapshot: Decodable {
   let actions: [ActionSnapshot]
   let usage: [UsageSnapshot]
   let proxies: [ProxySnapshot]
+  var accountPools: [AccountPoolSnapshot]? = nil
   let accounts: [ManagedAccountSnapshot]
   let hubSources: [HubSourceSnapshot]?
   let hubConflicts: [HubConflictSnapshot]?

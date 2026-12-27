@@ -97,6 +97,12 @@ export function AppDetailPane({
   const t = (key: string) => translate(`desktop.app_detail.${key}`, language, resolvedLanguage);
   const tr = (source: string) => translateSource(source, language, resolvedLanguage);
   const [changingRoutes, setChangingRoutes] = useState(false);
+  const [quotaNow, setQuotaNow] = useState(Date.now);
+  useEffect(() => {
+    if (!snapshot.settings.showQuota) return;
+    const timer = setInterval(() => setQuotaNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, [snapshot.settings.showQuota]);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [quickPanelEnabled, setQuickPanelEnabled] = useState(true);
 
@@ -269,7 +275,7 @@ export function AppDetailPane({
                       : percent <= 20
                         ? 'bg-orange'
                         : 'bg-accent';
-                  const reset = localizedQuotaResetFormatted(window, language, resolvedLanguage);
+                  const reset = localizedQuotaResetFormatted(window, language, resolvedLanguage, quotaNow);
                   return (
                     <Row
                       key={`${app.clientId}-quota-${index}`}
@@ -291,7 +297,7 @@ export function AppDetailPane({
                               .replace('{percent}', String(window.remainingPercent))}
                           </span>
                           {reset ? (
-                            <span className="w-16 text-right text-[12px] text-secondary">
+                            <span className="min-w-16 whitespace-nowrap text-right text-[12px] text-secondary">
                               {reset}
                             </span>
                           ) : null}
