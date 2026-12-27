@@ -72,6 +72,10 @@ func TestPoolConfigurationPublishesCompatibleRouteAndPreservesStateOnInvalidMemb
 	if result := mutate("disabled", false, []string{"work", "personal"}); result.Status != "success" {
 		t.Fatalf("disable: %+v", result)
 	}
+	disabled, err := env.Deps.Pools.GetContext(ctx, "deepseek")
+	if err != nil || disabled == nil || disabled.Mode != "single" || disabled.Enabled {
+		t.Fatal("disabled pool can still be automatically activated")
+	}
 	snap, err = srv.buildSnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)

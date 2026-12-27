@@ -109,6 +109,9 @@ func (s *Server) mutatePoolConfigure(ctx context.Context, m Mutate, result Resul
 			return err
 		}
 		next := pools.Pool{Provider: m.ProviderID, Mode: "multi", Enabled: m.Enabled, Strategy: m.Strategy, Host: "127.0.0.1"}
+		if !m.Enabled {
+			next.Mode = "single"
+		}
 		if previous != nil {
 			next.Host, next.Port = previous.Host, previous.Port
 		}
